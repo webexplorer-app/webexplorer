@@ -1,12 +1,26 @@
-import { LitElement, html, css } from 'lit';
+import { html, css } from 'lit';
+import { StyledLitElement } from './styled-element';
 import { customElement, property } from 'lit/decorators.js';
 
 @customElement('page-layout')
-export class PageLayout extends LitElement {
+export class PageLayout extends StyledLitElement {
   static styles = css`
     :host {
       display: block;
       min-height: 100vh;
+    }
+    :host([fill-viewport]) {
+      height: 100dvh;
+      min-height: 0;
+    }
+    :host([fill-viewport]) > div {
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+      min-height: 0;
+    }
+    ::slotted(page-header) {
+      flex-shrink: 0;
     }
   `;
 
@@ -23,7 +37,7 @@ export class PageLayout extends LitElement {
 }
 
 @customElement('page-header')
-export class PageHeader extends LitElement {
+export class PageHeader extends StyledLitElement {
   static styles = css`
     :host {
       display: block;
@@ -54,7 +68,7 @@ export class PageHeader extends LitElement {
 }
 
 @customElement('page-content')
-export class PageContent extends LitElement {
+export class PageContent extends StyledLitElement {
   static styles = css`
     :host {
       display: block;
@@ -65,6 +79,14 @@ export class PageContent extends LitElement {
     .container {
       margin: 0 auto;
       padding: 0 var(--size-4, 1rem);
+    }
+    :host([fill-viewport]) {
+      flex: 1;
+      min-height: 0;
+    }
+    :host([fill-viewport]) :is(.page-content, .container) {
+      height: 100%;
+      padding: 0;
     }
   `;
 
@@ -80,7 +102,7 @@ export class PageContent extends LitElement {
 }
 
 @customElement('page-title')
-export class PageTitle extends LitElement {
+export class PageTitle extends StyledLitElement {
   static styles = css`
     :host {
       display: block;
@@ -131,7 +153,7 @@ export class PageTitle extends LitElement {
 }
 
 @customElement('page-toolbar')
-export class PageToolbar extends LitElement {
+export class PageToolbar extends StyledLitElement {
   static styles = css`
     :host {
       display: block;

@@ -1,9 +1,10 @@
-import { LitElement, html, css } from 'lit';
+import { html, css } from 'lit';
+import { StyledLitElement } from '../styled-element';
 import { customElement, property, state } from 'lit/decorators.js';
 import { parse } from 'csv-parse/browser/esm';
 
 @customElement('csv-viewer')
-export class CSVViewer extends LitElement {
+export class CSVViewer extends StyledLitElement {
   static styles = css`
     :host {
       display: block;

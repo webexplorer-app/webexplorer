@@ -1,9 +1,10 @@
-import { LitElement, html, css } from 'lit';
+import { html, css } from 'lit';
+import { StyledLitElement } from '../styled-element';
 import { customElement, property, state } from 'lit/decorators.js';
 import { AlphaTabApi, LayoutMode, Settings, StaveProfile, SystemsLayoutMode, model } from '@coderline/alphatab';
 
 @customElement('tab-viewer')
-export class TabViewer extends LitElement {
+export class TabViewer extends StyledLitElement {
   static styles = css`
     :host {
       display: block;

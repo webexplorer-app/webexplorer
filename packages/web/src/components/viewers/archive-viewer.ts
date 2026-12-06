@@ -1,4 +1,5 @@
-import { LitElement, html, css } from 'lit';
+import { html, css } from 'lit';
+import { StyledLitElement } from '../styled-element';
 import { customElement, property, state } from 'lit/decorators.js';
 import { createArchiveWorker } from '../../common/archive-worker';
 import type { ArchiveEntry } from '@webexplorer/archive';
@@ -14,7 +15,7 @@ type FileSystemItem = {
 };
 
 @customElement('archive-viewer')
-export class ArchiveViewer extends LitElement {
+export class ArchiveViewer extends StyledLitElement {
   static styles = css`
     :host {
       display: block;

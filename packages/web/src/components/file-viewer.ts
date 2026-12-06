@@ -1,4 +1,5 @@
-import { LitElement, html, css } from 'lit';
+import { html, css } from 'lit';
+import { StyledLitElement } from './styled-element';
 import { customElement, property, state } from 'lit/decorators.js';
 import { detectMimeType, mimeType } from '../common/file';
 import { getFileTypeByMime, getFileTypeByExtension } from '../common/supported-types';
@@ -61,13 +62,17 @@ const VIEWER_LOADERS: Record<string, () => Promise<unknown>> = {
 };
 
 @customElement('file-viewer')
-export class FileViewer extends LitElement {
+export class FileViewer extends StyledLitElement {
   static styles = css`
     :host {
       display: block;
     }
     .file-viewer {
       min-height: 200px;
+    }
+    :host([fill-viewport]) {
+      height: 100%;
+      min-height: 0;
     }
   `;
 
@@ -126,6 +131,15 @@ export class FileViewer extends LitElement {
   }
 
   updated(changedProperties: Map<string, unknown>) {
+    if (changedProperties.has('viewerType')) {
+      const fillViewport = this.viewerType === 'pdf';
+      this.toggleAttribute('fill-viewport', fillViewport);
+      this.dispatchEvent(new CustomEvent('viewer-layout-change', {
+        detail: { fillViewport },
+        bubbles: true,
+        composed: true,
+      }));
+    }
     if (changedProperties.has('file') && this.file) {
       document.title = this.file.name;
     }

@@ -1,0 +1,278 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Web Explorer iframe integration specification</title>
+  <style>
+    :root { color-scheme: light dark; font-family: system-ui, sans-serif; line-height: 1.6; }
+    body { max-width: 64rem; margin: auto; padding: 1.5rem; }
+    a { color: light-dark(#005db3, #8ac5ff); }
+    h1, h2, h3 { line-height: 1.25; }
+    h2 { margin-top: 2.5rem; }
+    code { overflow-wrap: anywhere; }
+    pre { padding: 1rem; border: 1px solid #888; border-radius: 0.4rem; overflow-x: auto; }
+    pre code { overflow-wrap: normal; }
+    .table-scroll { overflow-x: auto; }
+    table { border-collapse: collapse; width: 100%; }
+    th, td { padding: 0.6rem; border: 1px solid #888; text-align: left; vertical-align: top; }
+    nav ul { display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; padding-left: 1.25rem; }
+  </style>
+</head>
+<body>
+  <header>
+    <a href="/">Web Explorer home</a>
+    <h1>Iframe integration specification</h1>
+    <p>Official Web Explorer embed protocol, version <strong>1</strong>.</p>
+    <p>This specification describes the current implementation. Messages use browser
+      <code>postMessage</code> and structured cloning, not JSON strings or an HTTP API.</p>
+  </header>
+  <nav aria-label="Contents">
+    <ul>
+      <li><a href="#setup">Setup</a></li>
+      <li><a href="#quick-start">Quick start</a></li>
+      <li><a href="#messages">Message contract</a></li>
+      <li><a href="#open-file">Opening and replacing files</a></li>
+      <li><a href="#configure">Appearance</a></li>
+      <li><a href="#errors">Errors and limitations</a></li>
+    </ul>
+  </nav>
+  <main>
+    <section id="setup">
+      <h2>1. Iframe setup</h2>
+      <p>Load the viewer root URL with <code>embed=1</code> and an explicit
+        <code>parentOrigin</code>. Embed mode is active only inside an iframe; it hides
+        the normal application header and waits for a file from its immediate parent.</p>
+      <pre><code>https://www.webexplorer.app/?embed=1&amp;parentOrigin=https%3A%2F%2Fhost.example</code></pre>
+      <div class="table-scroll">
+        <table>
+          <thead><tr><th>Query parameter</th><th>Contract</th></tr></thead>
+          <tbody>
+            <tr><td><code>embed</code></td><td>Required: exactly <code>1</code>.</td></tr>
+            <tr><td><code>parentOrigin</code></td><td>Required HTTP(S) parent origin, including a non-default port if used. Pass <code>window.location.origin</code> using <code>URLSearchParams</code>. Wildcards and opaque origins such as <code>file:</code> are not supported.</td></tr>
+            <tr><td><code>lang</code></td><td>Optional: <code>en-US</code>, <code>zh-CN</code>, <code>ja-JP</code>, <code>ko-KR</code>, <code>es-ES</code>, <code>fr-FR</code>, or <code>de-DE</code>. Missing or unsupported values fall back to the saved locale, then browser language negotiation with English as the default.</td></tr>
+            <tr><td><code>theme</code></td><td>Optional: <code>light</code>, <code>dark</code>, or <code>system</code>. Missing or unsupported values use <code>system</code>.</td></tr>
+            <tr><td><code>accent</code></td><td>Optional six-digit hex color, such as <code>#0066cc</code>. URL-encode the <code>#</code>; invalid colors are ignored.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>For hosted iframe access, <a href="mailto:jichang_dev@outlook.com?subject=Web%20Explorer%20Embed%20Integration">contact the maintainer</a>
+        to arrange access for your parent origin. For self-hosting, configure your server's framing policy.
+        The <code>parentOrigin</code> parameter restricts messages; it does not override
+        <code>Content-Security-Policy: frame-ancestors</code> or <code>X-Frame-Options</code>.</p>
+      <p>The host must allow the viewer in its own <code>frame-src</code> policy. If sandboxing
+        the iframe, allow scripts and preservation of its origin
+        (<code>allow-scripts allow-same-origin</code>); individual viewers may need additional browser permissions.</p>
+    </section>
+    <section id="quick-start">
+      <h2>2. Quick start</h2>
+      <p>Serve this example from your HTTP(S) host. Register the message listener before loading
+        the iframe, wait for <code>ready</code>, then select a file. Selecting another file
+        replaces the preview in the same iframe.</p>
+      <pre><code id="quick-start-code">&lt;input id="file" type="file" disabled aria-label="Choose a file"&gt;
+&lt;p id="status" role="status"&gt;Connecting to viewer...&lt;/p&gt;
+&lt;div id="viewer"&gt;&lt;/div&gt;
+&lt;script&gt;
+  const viewerUrl = new URL('https://www.webexplorer.app/');
+  viewerUrl.search = new URLSearchParams({
+    embed: '1',
+    parentOrigin: window.location.origin,
+    lang: 'en-US',
+    theme: 'system',
+  }).toString();
+
+  const iframe = document.createElement('iframe');
+  iframe.title = 'Web Explorer file preview';
+  iframe.style.cssText = 'width:100%;height:70vh;border:0';
+  const input = document.querySelector('#file');
+  const statusText = document.querySelector('#status');
+  const pending = new Set();
+
+  window.addEventListener('message', event =&gt; {
+    if (event.source !== iframe.contentWindow ||
+        event.origin !== viewerUrl.origin) return;
+    const message = event.data;
+    if (!message || message.protocol !== 'webexplorer' ||
+        message.version !== 1) return;
+
+    if (message.type === 'ready') {
+      input.disabled = false;
+      statusText.textContent = 'Viewer ready';
+    } else if (message.type === 'open-file-result' &amp;&amp;
+               pending.delete(message.requestId)) {
+      statusText.textContent = message.ok
+        ? `Accepted file: ${message.file.name}`
+        : `${message.error.code}: ${message.error.message}`;
+    }
+  });
+
+  input.addEventListener('change', () =&gt; {
+    const file = input.files[0];
+    if (!file) return;
+    const requestId = crypto.randomUUID();
+    pending.add(requestId);
+    statusText.textContent = 'Sending file...';
+    iframe.contentWindow.postMessage({
+      protocol: 'webexplorer',
+      version: 1,
+      type: 'open-file',
+      requestId,
+      file,
+    }, viewerUrl.origin);
+  });
+
+  iframe.src = viewerUrl.href;
+  document.querySelector('#viewer').append(iframe);
+&lt;/script&gt;</code></pre>
+      <p>Production hosts should implement their own readiness/request timeout and show connection
+        failures. There is no protocol timeout or automatic retry. If the iframe reloads,
+        wait for a new <code>ready</code> and resend the file if appropriate.</p>
+    </section>
+    <section id="messages">
+      <h2>3. Message contract and lifecycle</h2>
+      <ul>
+        <li>Every message is an object containing <code>protocol: "webexplorer"</code>,
+          <code>version: 1</code>, and a <code>type</code>.</li>
+        <li>Every host request must contain a string <code>requestId</code> of 1&ndash;100 characters.
+          Use a different ID for each request and correlate responses by this ID.</li>
+        <li>The viewer accepts messages only from its immediate <code>window.parent</code>
+          with an origin matching the configured <code>parentOrigin</code>. Other sources
+          and origins are silently ignored and receive no response.</li>
+        <li>The host must check both <code>event.source === iframe.contentWindow</code>
+          and the exact viewer <code>event.origin</code>, plus the protocol and version.
+          Always send to the exact viewer origin, not <code>"*"</code>.</li>
+      </ul>
+      <h3>Viewer &rarr; host: <code>ready</code></h3>
+      <pre><code>{
+  protocol: 'webexplorer',
+  version: 1,
+  type: 'ready',
+  capabilities: {
+    languages: ['en-US', 'zh-CN', 'ja-JP', 'ko-KR', 'es-ES', 'fr-FR', 'de-DE'],
+    themes: ['light', 'dark', 'system'],
+    styles: [
+      'accent', 'background', 'backgroundAlt', 'surface', 'surfaceHover',
+      'border', 'borderStrong', 'text', 'textSecondary',
+      'codeBackground', 'codeText'
+    ]
+  }
+}</code></pre>
+      <p><code>ready</code> has no <code>requestId</code>. It indicates the message listener
+        is installed, not that any file has rendered. Missing or invalid
+        <code>parentOrigin</code> displays a setup error in the iframe and does not send
+        <code>ready</code>.</p>
+    </section>
+    <section id="open-file">
+      <h2>4. Host &rarr; viewer: <code>open-file</code></h2>
+      <p>Supply exactly one supported payload: a browser <code>File</code> in
+        <code>file</code>, or an <code>ArrayBuffer</code>/<code>Uint8Array</code> in
+        <code>data</code>. Do not send both. Plain strings, JSON-serialized files,
+        base64 strings, URLs, and plain <code>Blob</code> objects are not supported payloads.</p>
+      <h3>File payload</h3>
+      <pre><code>{
+  protocol: 'webexplorer', version: 1, type: 'open-file',
+  requestId: 'file-1',
+  file: new File(['{"example":true}'], 'example.json', {
+    type: 'application/json'
+  })
+}</code></pre>
+      <p>The viewer uses the File's own name, MIME type, and last-modified timestamp.
+        <code>File</code> is structured-cloned; do not put it in a transfer list.</p>
+      <h3>Byte payload</h3>
+      <pre><code>const data = new TextEncoder().encode('{"example":true}');
+iframe.contentWindow.postMessage({
+  protocol: 'webexplorer', version: 1, type: 'open-file',
+  requestId: 'file-2',
+  data,
+  name: 'example.json',
+  mimeType: 'application/json',
+  lastModified: Date.now(),
+}, viewerUrl.origin, [data.buffer]);</code></pre>
+      <p><code>name</code> is required for byte payloads. <code>mimeType</code> is optional
+        and defaults to an empty string. <code>lastModified</code> is optional; a non-finite
+        or non-number value defaults to the current time. A <code>Uint8Array</code>
+        must be backed by an <code>ArrayBuffer</code>, not a <code>SharedArrayBuffer</code>;
+        only the view's bytes become file content.</p>
+      <p>The optional transfer list avoids cloning the backing buffer but detaches it on
+        the sender side. To keep using the bytes, omit the transfer list or transfer a copy.</p>
+      <h3>Validation</h3>
+      <ul>
+        <li>Maximum file size: <strong>209,715,200 bytes (200 MiB)</strong>, inclusive.</li>
+        <li>Names are trimmed and path prefixes separated by <code>/</code> or <code>\</code>
+          are removed. The resulting name must be nonempty, at most 255 UTF-16 code units,
+          and contain no ASCII control characters (U+0000&ndash;U+001F or U+007F).</li>
+        <li>A supplied nonempty MIME type must be at most 127 characters and match
+          <code>^[\w!#$&amp;^_.+-]+\/[\w!#$&amp;^_.+-]+$</code>.
+          MIME parameters such as <code>; charset=utf-8</code> are not accepted.</li>
+      </ul>
+      <h3>Viewer &rarr; host: <code>open-file-result</code></h3>
+      <pre><code>{
+  protocol: 'webexplorer', version: 1, type: 'open-file-result',
+  requestId: 'file-1',
+  ok: true,
+  file: { name: 'example.json', size: 16, type: 'application/json' }
+}</code></pre>
+      <p><code>file</code> describes the accepted, normalized file. <code>ok: true</code>
+        acknowledges validation and selection only. It does <strong>not</strong> confirm
+        that the format is supported or parsing/rendering succeeded. Viewer failures
+        appear inside the iframe; version 1 sends no render-complete or render-error event.</p>
+      <h3>Replacing the current file</h3>
+      <p>Send another <code>open-file</code> with a new <code>requestId</code> to the same
+        iframe. No reload or additional <code>ready</code> handshake is needed. The newly
+        accepted file replaces the selection, including when its format differs.
+        Invalid requests leave the existing selection unchanged. There is no file queue,
+        cancellation, or deduplication by request ID; hosts should serialize rapid updates
+        if ordering matters. Reloading the iframe loses its in-memory selection.</p>
+    </section>
+    <section id="configure">
+      <h2>5. Host &rarr; viewer: <code>configure</code></h2>
+      <p>After <code>ready</code>, change semantic colors without reloading or replacing the file.</p>
+      <pre><code>{
+  protocol: 'webexplorer', version: 1, type: 'configure',
+  requestId: 'colors-1',
+  styles: { accent: '#0066cc', background: '#ffffff', text: '#222222' }
+}</code></pre>
+      <p><code>styles</code> is required. Supported keys are the <code>capabilities.styles</code>
+        values listed above. Every value must be a six-digit <code>#RRGGBB</code> color
+        (case insensitive). Unknown keys or invalid values reject the entire request without
+        applying changes. An empty object is a valid no-op. Unspecified styles retain their
+        values. Theme and language changes are not supported by this message.</p>
+      <p>These are semantic application colors, not arbitrary CSS injection.
+        Format-specific content and third-party renderers may not follow every color.</p>
+      <h3>Viewer &rarr; host: <code>configure-result</code></h3>
+      <pre><code>{
+  protocol: 'webexplorer', version: 1, type: 'configure-result',
+  requestId: 'colors-1',
+  ok: true
+}</code></pre>
+    </section>
+    <section id="errors">
+      <h2>6. Errors and limitations</h2>
+      <pre><code>{
+  protocol: 'webexplorer', version: 1, type: 'open-file-result',
+  requestId: 'file-3',
+  ok: false,
+  error: { code: 'invalid-file', message: 'A file name is required' }
+}</code></pre>
+      <ul>
+        <li><code>invalid-request</code>: unsupported envelope, protocol, version, or type;
+          invalid request ID or payload combination; invalid configuration; or a message
+          that could not be processed.</li>
+        <li><code>invalid-file</code>: invalid file name, MIME type, or file data.</li>
+        <li><code>file-too-large</code>: payload exceeds the size limit.</li>
+      </ul>
+      <p>For <code>configure</code>, failures use <code>configure-result</code>. Other
+        rejected messages from the trusted parent use <code>open-file-result</code>,
+        including unsupported types. Invalid or absent request IDs are echoed as an empty
+        string or truncated to 100 characters. Error messages are human-readable and may
+        change; branch on <code>error.code</code>, not message text.</p>
+      <p>PostMessage serialization/transfer failures occur in the sending browser and
+        cannot receive a protocol response. Version 1 has no URL-fetch, close-file,
+        export/download-result, progress, resize, or render-status messages.
+        File data is passed to the viewer in the browser; this protocol does not upload
+        it to a server. Some formats can still request external resources, such as map
+        tiles or referenced assets, so embedding is not a network-isolation guarantee.</p>
+    </section>
+  </main>
+</body>
+</html>

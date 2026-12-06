@@ -2,6 +2,7 @@ import { html, css } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 import { LocalizedLitElement } from '../localized-element';
 import { t } from '../../common/Localization';
+import { JsonRepair } from '../../common/json-repair';
 
 // Simple Excalidraw renderer — renders elements to SVG without React dependency
 @customElement('excalidraw-viewer')
@@ -130,16 +131,21 @@ export class ExcalidrawViewer extends LocalizedLitElement {
     }
   }
 
-  private async loadDiagram() {
+  private jsonRepair = new JsonRepair();
+
+  private async loadDiagram(repair = false) {
     if (!this.file) return;
 
     this.loading = true;
     this.error = null;
+    this.jsonRepair.reset();
+    this.sourceText = '';
 
     try {
       const text = await this.file.text();
       this.sourceText = text;
-      const data = JSON.parse(text);
+      const data = this.jsonRepair.parse(text, repair) as ExcalidrawData;
+      this.sourceText = this.jsonRepair.text;
       const elements = data.elements || [];
       this.elementCount = elements.filter((e: { isDeleted?: boolean }) => !e.isDeleted).length;
       this.svgContent = this.renderExcalidraw(data);
@@ -266,11 +272,13 @@ export class ExcalidrawViewer extends LocalizedLitElement {
     if (this.error) {
       return html`
         <div class="error">${this.error}</div>
+        ${this.jsonRepair.render(() => { void this.loadDiagram(true); })}
         ${this.sourceText ? html`<div class="source-container">${this.sourceText}</div>` : ''}
       `;
     }
 
     return html`
+      ${this.jsonRepair.render(() => { void this.loadDiagram(true); })}
       <div>
         <div class="toolbar">
           <button class=${!this.showSource ? 'active' : ''} @click=${() => this.showSource = false}>

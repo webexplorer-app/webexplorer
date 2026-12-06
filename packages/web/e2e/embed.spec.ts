@@ -1,7 +1,50 @@
 import { expect, test, type Page } from '@playwright/test';
+import { Buffer } from 'node:buffer';
+import { readFile } from 'node:fs/promises';
 
 const parentOrigin = 'http://localhost:5174';
 const viewerOrigin = 'http://localhost:5173';
+
+test('embedded PDF fills the iframe and resizes without a blank sidebar', async ({ page }) => {
+  await mountEmbed(page, new URLSearchParams({ embed: '1', parentOrigin }));
+  const iframe = page.locator('iframe');
+  await iframe.evaluate(element => {
+    element.style.width = '720px';
+    element.style.height = '480px';
+    element.style.border = '0';
+  });
+  await page.waitForFunction(() => (window as typeof window & {
+    embedMessages?: Array<{ type?: string }>;
+  }).embedMessages?.some(message => message.type === 'ready'));
+  const bytes = await readFile(new URL('./fixtures/test.pdf', import.meta.url));
+  await iframe.evaluate((element: HTMLIFrameElement, bytes) => {
+    const data = new Uint8Array(bytes);
+    element.contentWindow?.postMessage({
+      protocol: 'webexplorer', version: 1, type: 'open-file', requestId: 'pdf-layout',
+      data, name: 'test.pdf', mimeType: 'application/pdf',
+    }, 'http://localhost:5173', [data.buffer]);
+  }, [...bytes]);
+
+  const frame = page.frameLocator('iframe');
+  const pages = frame.locator('pdf-viewer pdf-pages');
+  await expect(pages.locator('canvas').first()).toBeVisible();
+  await expect(frame.locator('pdf-viewer .pdf-sidebar')).toBeHidden();
+  await expect(pages).toHaveCSS('width', '720px');
+  await expect.poll(async () => pages.evaluate(element => {
+    const bounds = element.getBoundingClientRect();
+    return Math.abs(bounds.bottom - window.innerHeight);
+  })).toBeLessThanOrEqual(1);
+
+  await iframe.evaluate(element => {
+    element.style.width = '640px';
+    element.style.height = '600px';
+  });
+  await expect(pages).toHaveCSS('width', '640px');
+  await expect.poll(async () => pages.evaluate(element => {
+    const bounds = element.getBoundingClientRect();
+    return Math.abs(bounds.bottom - window.innerHeight);
+  })).toBeLessThanOrEqual(1);
+});
 
 async function mountEmbed(page: Page, query: URLSearchParams) {
   await page.goto(parentOrigin);
@@ -17,6 +60,36 @@ async function mountEmbed(page: Page, query: URLSearchParams) {
     document.body.append(iframe);
   }, { src: `${viewerOrigin}/?${query}`, viewerOrigin });
 }
+
+test('links to the official specification and runs its file replacement example', async ({ page }) => {
+  await page.goto(viewerOrigin);
+  await page.getByRole('link', { name: 'Integration specification' }).click();
+  await expect(page).toHaveURL(`${viewerOrigin}/embed.html`);
+  await expect(page.getByRole('heading', { name: 'Iframe integration specification', exact: true })).toBeVisible();
+  const example = await page.locator('#quick-start-code').innerText();
+
+  await page.goto(parentOrigin);
+  await page.setContent(example.replace('https://www.webexplorer.app/', `${viewerOrigin}/`));
+  const input = page.getByLabel('Choose a file');
+  await expect(input).toBeEnabled();
+  const frame = page.frameLocator('iframe');
+  await input.setInputFiles({
+    name: 'first.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from('{"first":true}'),
+  });
+  await expect(page.getByRole('status')).toHaveText('Accepted file: first.json');
+  await expect(frame.locator('tree-viewer')).toContainText('first');
+
+  await input.setInputFiles({
+    name: 'replacement.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from('{"replacement":true}'),
+  });
+  await expect(page.getByRole('status')).toHaveText('Accepted file: replacement.json');
+  await expect(frame.locator('tree-viewer')).toContainText('replacement');
+  await expect(frame.locator('tree-viewer')).not.toContainText('first');
+});
 
 test('opens transferred file data from the configured iframe parent', async ({ page }) => {
   await mountEmbed(page, new URLSearchParams({ embed: '1', parentOrigin }));

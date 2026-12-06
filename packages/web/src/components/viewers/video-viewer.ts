@@ -1,8 +1,9 @@
-import { LitElement, html, css } from 'lit';
+import { html, css } from 'lit';
+import { StyledLitElement } from '../styled-element';
 import { customElement, property, state } from 'lit/decorators.js';
 
 @customElement('video-viewer')
-export class VideoViewer extends LitElement {
+export class VideoViewer extends StyledLitElement {
   static styles = css`
     :host {
       display: block;

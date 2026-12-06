@@ -2,6 +2,7 @@ import { html, css } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 import { LocalizedLitElement } from '../localized-element';
 import { t } from '../../common/Localization';
+import { JsonRepair } from '../../common/json-repair';
 
 @customElement('geojson-viewer')
 export class GeoJsonViewer extends LocalizedLitElement {
@@ -145,20 +146,25 @@ export class GeoJsonViewer extends LocalizedLitElement {
     });
   }
 
-  private async loadGeoJson() {
+  private jsonRepair = new JsonRepair();
+
+  private async loadGeoJson(repair = false) {
     if (!this.file) return;
 
     this.loading = true;
     this.error = null;
+    this.jsonRepair.reset();
+    this.sourceText = '';
 
     try {
       const text = await this.file.text();
       this.sourceText = text;
-      const geojson = JSON.parse(text);
+      const geojson = this.jsonRepair.parse(text, repair) as GeoJSON.GeoJsonObject;
+      this.sourceText = this.jsonRepair.text;
 
       // Count features
       if (geojson.type === 'FeatureCollection') {
-        this.featureCount = geojson.features?.length || 0;
+        this.featureCount = (geojson as GeoJSON.FeatureCollection).features?.length || 0;
       } else if (geojson.type === 'Feature') {
         this.featureCount = 1;
       } else {
@@ -242,11 +248,13 @@ export class GeoJsonViewer extends LocalizedLitElement {
     if (this.error) {
       return html`
         <div class="error">${this.error}</div>
+        ${this.jsonRepair.render(() => { void this.loadGeoJson(true); })}
         ${this.sourceText ? html`<div class="source-container">${this.sourceText}</div>` : ''}
       `;
     }
 
     return html`
+      ${this.jsonRepair.render(() => { void this.loadGeoJson(true); })}
       <div>
         <div class="toolbar">
           <button class=${!this.showSource ? 'active' : ''} @click=${this.switchToMap}>

@@ -1,4 +1,5 @@
-import { LitElement, html, css } from 'lit';
+import { html, css } from 'lit';
+import { StyledLitElement } from './styled-element';
 import { customElement, state } from 'lit/decorators.js';
 import { negotiateLanguages } from '@fluent/langneg';
 import Cookie from 'js-cookie';
@@ -32,7 +33,7 @@ function isEmbedPage(): boolean {
 }
 
 @customElement('app-root')
-export class AppRoot extends LitElement {
+export class AppRoot extends StyledLitElement {
   static styles = css`
     :host {
       display: block;

@@ -1,0 +1,185 @@
+import { css } from 'lit';
+
+const toolbars = css`:is(.toolbar, .controls, .epub-controls, .ui-toolbar, .pdf__toolbar)`;
+const controls = css`:is(
+  :is(.toolbar, .controls, .epub-controls, .sheet-tabs, .detail-tabs, .formats-tabs, .ui-toolbar, .pdf__toolbar)
+    :is(button, select, input:not([type="range"]):not([type="checkbox"]):not([type="file"])),
+  .icon-btn, .menu-btn, .back-button, .feedback-btn, .filepicker-button,
+  .close-btn, .preview-dialog-close, .breadcrumb-button, .ui-control, .expand button,
+  .torrent-file-header button,
+  .search, .category-select,
+  :host(theme-toggle) button, :host(locale-selector) select,
+  :host(pdf-search) :is(button, input, select),
+  :host(pdf-metadata) button, :host(pdf-attachments) button,
+  :host(pdf-signatures) button, :host(pdf-bookmarks) button,
+  :host(pdf-thumbnails) button
+)`;
+
+export const controlStyles = css`
+  ${controls} {
+    box-sizing: border-box;
+    min-height: var(--ui-control-height, 2.25rem);
+    padding: var(--ui-control-padding, 0.375rem 0.75rem);
+    border: 1px solid var(--border, #ddd);
+    border-radius: var(--ui-radius, 6px);
+    background: var(--background, #fff);
+    color: var(--text, #333);
+    font-family: var(--ui-font, system-ui, sans-serif);
+    font-size: var(--ui-font-size, 0.875rem);
+    line-height: 1.25;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+  }
+
+  ${controls}:is(button, a):not(.pdf__toolbar__menu__toggle) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--ui-gap, 0.5rem);
+    cursor: pointer;
+  }
+
+  ${controls}:hover:not(:disabled) {
+    background: var(--surface-hover, #e8e8e8);
+    border-color: var(--border-strong, #bbb);
+    color: var(--text, #333);
+  }
+
+  ${controls}:is(.active, [aria-pressed="true"], [aria-selected="true"]) {
+    background: var(--accent, #0066cc);
+    border-color: var(--accent, #0066cc);
+    color: var(--text-inverse, #fff);
+  }
+
+  ${controls}:is(.active, [aria-pressed="true"], [aria-selected="true"]):hover:not(:disabled) {
+    background: var(--accent-hover, #0052a3);
+    border-color: var(--accent-hover, #0052a3);
+    color: var(--text-inverse, #fff);
+  }
+
+  ${controls}:focus-visible {
+    outline: 2px solid var(--focus, #0066cc);
+    outline-offset: 2px;
+    box-shadow: 0 0 0 4px var(--focus-ring, rgba(0, 102, 204, 0.3));
+  }
+
+  ${controls}:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  :is(.icon-btn, .menu-btn, .close-btn, .preview-dialog-close),
+  :host(theme-toggle) button {
+    width: var(--ui-control-height, 2.25rem);
+    height: var(--ui-control-height, 2.25rem);
+    padding: 0;
+    flex-shrink: 0;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    ${controls} {
+      transition: none;
+      transform: none;
+    }
+  }
+`;
+
+export const toolbarStyles = css`
+  ${toolbars} {
+    align-items: center;
+    gap: var(--ui-gap, 0.5rem);
+    padding: var(--ui-toolbar-padding, 0.5rem 0.75rem);
+    border-bottom: 1px solid var(--border, #ddd);
+    background: var(--surface, #f5f5f5);
+    color: var(--text, #333);
+    font-family: var(--ui-font, system-ui, sans-serif);
+    font-size: var(--ui-font-size, 0.875rem);
+  }
+
+  :host(:not(page-toolbar)) ${toolbars} {
+    display: flex;
+    flex-wrap: wrap;
+  }
+
+  ${toolbars} :is(label, .file-info, .stats, .info, .page-info) {
+    color: var(--text-secondary, #666);
+    font-family: var(--ui-font, system-ui, sans-serif);
+  }
+
+  :host(page-toolbar) .toolbar {
+    padding: 0;
+    border: 0;
+    background: transparent;
+  }
+`;
+
+export const panelStyles = css`
+  :is(.sidebar, .pdf-sidebar, .table-list, .slide-list, .ui-panel, div[class$="__panel"]) {
+    background: var(--background-alt, #fafafa);
+    border-color: var(--border, #ddd);
+    color: var(--text, #333);
+  }
+
+  :is(.data-view, .browser, .project-card, .source-container, .ui-panel) {
+    border-color: var(--border, #ddd);
+    border-radius: var(--ui-radius, 6px);
+  }
+
+  :is(.sidebar-header, .table-list-header, .data-header, .ui-panel-header, div[class$="__header"]) {
+    padding: var(--ui-toolbar-padding, 0.5rem 0.75rem);
+    background: var(--surface, #f5f5f5);
+    border-color: var(--border, #ddd);
+    color: var(--text, #333);
+    font-family: var(--ui-font, system-ui, sans-serif);
+    font-size: var(--ui-font-size, 0.875rem);
+  }
+
+  :is(.sheet-tabs, .detail-tabs, .formats-tabs) {
+    background: var(--surface, #f5f5f5);
+    border-color: var(--border, #ddd);
+    gap: var(--ui-gap, 0.5rem);
+  }
+
+  :is(.table-item, .slide-thumbnail, .section-item).active {
+    background: var(--accent, #0066cc);
+    color: var(--text-inverse, #fff);
+  }
+`;
+
+export const dialogStyles = css`
+  :is(.overlay, .preview-dialog-overlay, .ui-dialog-overlay) {
+    background: var(--ui-overlay, rgba(0, 0, 0, 0.6));
+  }
+
+  :is(.dialog, .preview-dialog, .ui-dialog) {
+    background: var(--background, #fff);
+    color: var(--text, #333);
+    border: 1px solid var(--border, #ddd);
+    border-radius: var(--ui-dialog-radius, 12px);
+    box-shadow: var(--shadow-lg, 0 10px 15px rgba(0, 0, 0, 0.1));
+  }
+
+  :is(.dialog-header, .preview-dialog-header, .dialog-footer, .ui-dialog-header) {
+    padding: var(--ui-toolbar-padding, 0.5rem 0.75rem);
+    background: var(--surface, #f5f5f5);
+    border-color: var(--border, #ddd);
+    color: var(--text, #333);
+  }
+
+  :is(.dialog-header, .preview-dialog-header) :is(span, h2) {
+    color: var(--text, #333);
+  }
+
+  @media (max-width: 768px) {
+    .preview-dialog {
+      border-radius: 0;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    :is(.overlay, .preview-dialog-overlay, .dialog, .preview-dialog) {
+      animation: none;
+    }
+  }
+`;
+
+export const componentStyles = [toolbarStyles, panelStyles, dialogStyles, controlStyles];

@@ -1,4 +1,5 @@
-import { LitElement, html, css } from 'lit';
+import { html, css } from 'lit';
+import { StyledLitElement } from '../styled-element';
 import { customElement, property } from 'lit/decorators.js';
 import {
   Scene,
@@ -17,7 +18,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 export type SupportedFormat = 'gltf' | '3mf' | 'stl' | 'obj';
 
 @customElement('three-viewer')
-export class ThreeViewer extends LitElement {
+export class ThreeViewer extends StyledLitElement {
   static styles = css`
     :host {
       display: block;

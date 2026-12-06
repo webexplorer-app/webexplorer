@@ -1,11 +1,12 @@
-import { LitElement, html, css } from 'lit';
+import { html, css } from 'lit';
+import { StyledLitElement } from '../styled-element';
 import { customElement, property, state } from 'lit/decorators.js';
 import wabt from 'wabt';
 
 type WabtModule = Awaited<ReturnType<typeof wabt>>;
 
 @customElement('wasm-viewer')
-export class WasmViewer extends LitElement {
+export class WasmViewer extends StyledLitElement {
   static styles = css`
     :host {
       display: block;

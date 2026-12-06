@@ -1,136 +1,58 @@
-import { LitElement, html, css } from 'lit';
+import { html, css } from 'lit';
+import { StyledLitElement } from '../styled-element';
+import { controlStyles, panelStyles, toolbarStyles } from '../component-styles';
 import { customElement, property, state } from 'lit/decorators.js';
 import { WebWorkerEngine } from '@unionpdf/engines';
-import '@unionpdf/webcomponents';
+import {
+  PdfApplicatinPluginKey,
+  type PdfApplicatinPluginConfiguration,
+} from '@unionpdf/webcomponents';
+
+const SIDEBAR_PLUGIN_KEYS = [
+  PdfApplicatinPluginKey.Thumbnails,
+  PdfApplicatinPluginKey.Bookmarks,
+  PdfApplicatinPluginKey.Search,
+  PdfApplicatinPluginKey.Metadata,
+  PdfApplicatinPluginKey.Attachments,
+  PdfApplicatinPluginKey.Signatures,
+];
 
 /**
  * Theme-adaptive styles injected into unionpdf shadow roots.
  * These override the hardcoded light-only colors in @unionpdf/webcomponents.
  */
 const THEME_OVERRIDE_TOOLBAR = `
+  ${toolbarStyles.cssText}
+  ${controlStyles.cssText}
   .pdf__toolbar {
     display: flex;
-    align-items: center;
-    padding: 0.5rem 0.75rem;
-    gap: 0.5rem;
-    border-bottom: 1px solid var(--border, #ddd);
-    background: var(--surface, #f5f5f5);
-    color: var(--text, #333);
-    flex-wrap: wrap;
-    font-family: inherit;
   }
   .pdf__toolbar__item__group {
     display: flex;
     align-items: center;
-    gap: 0.375rem;
-  }
-  button {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    cursor: pointer;
-    padding: 0.375rem 0.75rem;
-    height: 2.25rem;
-    border: 1px solid var(--border, #ccc);
-    border-radius: 4px;
-    background: var(--surface, #f5f5f5);
-    color: var(--text, #333);
-    font-size: 0.875rem;
-    font-family: inherit;
-    transition: all 0.15s ease;
-    white-space: nowrap;
-  }
-  button:hover {
-    background: var(--surface-hover, #e8e8e8);
-  }
-  button:active {
-    transform: scale(0.97);
-  }
-  button.active {
-    background: var(--accent, #0066cc);
-    color: var(--text-inverse, #fff);
-    border-color: var(--accent, #0066cc);
-  }
-  button.active:hover {
-    background: var(--accent-hover, #0052a3);
-    border-color: var(--accent-hover, #0052a3);
-  }
-  select, input {
-    box-sizing: border-box;
-    height: 2.25rem;
-    padding: 0.375rem 0.5rem;
-    border: 1px solid var(--border, #ccc);
-    border-radius: 4px;
-    background: var(--background, #fff);
-    color: var(--text, #333);
-    font-size: 0.875rem;
-    font-family: inherit;
-    transition: border-color 0.15s ease;
-  }
-  select:focus, input:focus {
-    outline: none;
-    border-color: var(--accent, #0066cc);
-    box-shadow: 0 0 0 2px var(--focus-ring, rgba(0, 102, 204, 0.3));
+    gap: var(--ui-gap, 0.5rem);
   }
   input[type="number"] {
     width: 4.5rem;
   }
+  @container pdf-toolbar (max-width: 48rem) {
+    .pdf__toolbar__menu__items > .pdf__toolbar__item__group {
+      padding: var(--ui-toolbar-padding, 0.5rem 0.75rem);
+      border-color: var(--border, #ddd);
+      border-radius: var(--ui-radius, 6px);
+      background: var(--surface, #f5f5f5);
+      color: var(--text, #333);
+      box-shadow: var(--shadow-md, 0 4px 6px rgba(0, 0, 0, 0.1));
+    }
+  }
 `;
 
 const THEME_OVERRIDE_PANEL = `
+  ${panelStyles.cssText}
+  ${controlStyles.cssText}
   :host {
     color: var(--text, #333);
     font-family: inherit;
-  }
-  div[class$="__panel"] {
-    background: var(--background, #fff);
-    border-color: var(--border, #ddd);
-  }
-  div[class$="__panel"].visible {
-    background: var(--background, #fff);
-  }
-  div[class$="__header"] {
-    color: var(--text, #333);
-    border-bottom-color: var(--border, #ddd);
-    font-size: 0.875rem;
-    padding: 0.5rem 0.75rem;
-  }
-  button {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    padding: 0.375rem 0.75rem;
-    height: 2.25rem;
-    border: 1px solid var(--border, #ccc);
-    border-radius: 4px;
-    background: var(--surface, #f5f5f5);
-    color: var(--text, #333);
-    font-size: 0.875rem;
-    font-family: inherit;
-    cursor: pointer;
-    transition: all 0.15s ease;
-  }
-  button:hover {
-    background: var(--surface-hover, #e8e8e8);
-  }
-  button:active {
-    transform: scale(0.97);
-  }
-  input, select {
-    height: 2.25rem;
-    padding: 0.375rem 0.5rem;
-    border: 1px solid var(--border, #ccc);
-    border-radius: 4px;
-    background: var(--background, #fff);
-    color: var(--text, #333);
-    font-size: 0.875rem;
-    font-family: inherit;
-    transition: border-color 0.15s ease;
-  }
-  input:focus, select:focus {
-    outline: none;
-    border-color: var(--accent, #0066cc);
-    box-shadow: 0 0 0 2px var(--focus-ring, rgba(0, 102, 204, 0.3));
   }
   a { color: var(--text-link, #0066cc); }
   span { color: var(--text-secondary, #666); }
@@ -162,7 +84,7 @@ function injectThemeStyles(el: Element, cssText: string) {
 }
 
 @customElement('pdf-viewer')
-export class PdfViewer extends LitElement {
+export class PdfViewer extends StyledLitElement {
   static styles = css`
     :host {
       display: block;
@@ -171,7 +93,8 @@ export class PdfViewer extends LitElement {
     }
     .pdf-container {
       width: 100%;
-      height: 80vh;
+      height: 100%;
+      min-height: 0;
       display: flex;
       flex-direction: column;
     }
@@ -193,7 +116,7 @@ export class PdfViewer extends LitElement {
       border-right: 1px solid var(--border, #ddd);
       background: var(--background-alt, #fafafa);
     }
-    .pdf-sidebar:empty {
+    .pdf-sidebar[hidden] {
       display: none;
     }
     .pdf-main {
@@ -234,6 +157,9 @@ export class PdfViewer extends LitElement {
 
   @state()
   private error = '';
+
+  @state()
+  private sidebarVisible = false;
 
   private worker: Worker | null = null;
 
@@ -297,6 +223,7 @@ export class PdfViewer extends LitElement {
 
     this.loading = true;
     this.error = '';
+    this.sidebarVisible = false;
 
     try {
       const arrayBuffer = await this.file.arrayBuffer();
@@ -325,6 +252,15 @@ export class PdfViewer extends LitElement {
     this.error = 'Failed to open PDF document';
   };
 
+  private onPluginsChange = (event: CustomEvent<{
+    plugins: Record<PdfApplicatinPluginKey, PdfApplicatinPluginConfiguration>;
+  }>) => {
+    this.sidebarVisible = SIDEBAR_PLUGIN_KEYS.some(key => {
+      const plugin = event.detail.plugins[key];
+      return plugin.isEnabled && plugin.isVisible;
+    });
+  };
+
   render() {
     if (this.error) {
       return html`<div class="pdf-container"><p>${this.error}</p></div>`;
@@ -343,9 +279,9 @@ export class PdfViewer extends LitElement {
           @pdf-open-success=${this.onOpenSuccess}
           @pdf-open-failure=${this.onOpenFailure}
         >
-          <pdf-toolbar></pdf-toolbar>
+          <pdf-toolbar @pdf-toolbar-plugins-change=${this.onPluginsChange}></pdf-toolbar>
           <div class="pdf-body">
-            <div class="pdf-sidebar">
+            <div class="pdf-sidebar" ?hidden=${!this.sidebarVisible}>
               <pdf-thumbnails></pdf-thumbnails>
               <pdf-bookmarks></pdf-bookmarks>
               <pdf-search></pdf-search>

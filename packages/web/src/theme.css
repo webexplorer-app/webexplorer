@@ -1,4 +1,14 @@
 body {
+  --ui-font: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --ui-font-size: 0.875rem;
+  --ui-control-height: 2.25rem;
+  --ui-control-padding: 0.375rem 0.75rem;
+  --ui-gap: 0.5rem;
+  --ui-toolbar-padding: 0.5rem 0.75rem;
+  --ui-radius: 6px;
+  --ui-dialog-radius: 12px;
+  --ui-overlay: rgba(0, 0, 0, 0.6);
+
   --primary: #333;
   --primary-hover: #000;
   --secondary: #666;
@@ -6,6 +16,7 @@ body {
 
   --background: #fff;
   --background-alt: #fafafa;
+  --surface-alt: var(--background-alt);
   --surface: #f5f5f5;
   --surface-hover: #e8e8e8;
   --surface-active: #ddd;

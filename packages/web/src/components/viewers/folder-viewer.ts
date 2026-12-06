@@ -1,4 +1,5 @@
-import { LitElement, html, css, nothing } from 'lit';
+import { html, css, nothing } from 'lit';
+import { StyledLitElement } from '../styled-element';
 import { customElement, property } from 'lit/decorators.js';
 
 export interface FolderItem {
@@ -99,7 +100,7 @@ function getIconType(item: FolderItem): string {
 }
 
 @customElement('folder-viewer')
-export class FolderViewer extends LitElement {
+export class FolderViewer extends StyledLitElement {
   static styles = css`
     :host {
       display: block;

@@ -1,10 +1,10 @@
-import { LitElement } from 'lit';
+import { StyledLitElement } from './styled-element';
 
 /**
  * A base class for LitElement components that automatically re-render
  * when the global locale changes.
  */
-export class LocalizedLitElement extends LitElement {
+export class LocalizedLitElement extends StyledLitElement {
   private _localeChangeHandler: ((e: Event) => void) | null = null;
 
   connectedCallback() {

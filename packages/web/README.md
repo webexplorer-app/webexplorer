@@ -12,6 +12,31 @@ npm run build --workspace packages/web
 npm run e2e --workspace packages/web
 ```
 
+## Component styling
+
+Components extend `StyledLitElement`, or `LocalizedLitElement` when localized.
+The base applies shared Lit `css` styles after component-local styles so replacing
+`static styles` does not opt out of the design system. No additional styling
+dependency is needed.
+
+`src/components/component-styles.ts` defines common toolbar, control, panel, and
+dialog appearance. Existing chrome classes are supported; new chrome can use
+`ui-toolbar`, `ui-control`, `ui-panel`, `ui-panel-header`, `ui-dialog`,
+`ui-dialog-header`, and `ui-dialog-overlay`. Keep viewer-specific layout and
+document rendering in local styles; shared styles target chrome, not arbitrary
+document buttons or inputs. PDF's nested shadow roots adopt the same styles.
+
+The `--ui-*` tokens in `src/theme.css` define spacing, sizing, typography, and
+radii. Colors use the existing theme variables, including embed palettes.
+Controls share active, disabled, hover, and keyboard-focus states.
+PDF mode marks `file-viewer` with `fill-viewport`: the page layout fills the
+viewport below the header (or the entire iframe in embed mode), while PDF pages
+scroll inside the viewer. Other viewers keep their natural-height layout.
+The PDF sidebar is collapsed unless a sidebar plugin is selected.
+PDF toolbar side groups show inline buttons on wide containers and Tools/Actions
+dropdowns at container widths up to 48rem, retaining the library's keyboard and
+dismissal behavior. Shared control styles must not override menu-toggle display.
+
 ## Embed API
 
 A third-party page can open Web Explorer in an iframe and send it a file with `postMessage`. Set `embed=1` and bind the viewer to the exact parent origin:

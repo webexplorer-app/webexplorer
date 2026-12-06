@@ -151,6 +151,12 @@ export class HomePage extends LocalizedLitElement {
     .embed-notice strong {
       color: var(--text-primary, #333);
     }
+    .embed-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem 1rem;
+      flex-shrink: 0;
+    }
     .embed-contact {
       display: inline-flex;
       align-items: center;
@@ -289,8 +295,12 @@ export class HomePage extends LocalizedLitElement {
             <aside class="embed-notice">
               <span>
                 <strong>${t('embed-web-explorer', 'Embed Web Explorer')}</strong>
-                ${t('embed-contact-notice', 'Want to open files from your own website? Contact me to set up iframe access.')}
+                ${t('embed-integration-notice', 'Open files from your own website using the official iframe protocol.')}
               </span>
+              <div class="embed-links">
+              <a class="embed-contact" href="/embed.html">
+                ${t('embed-specification', 'Integration specification')}
+              </a>
               <a
                 class="embed-contact"
                 href="mailto:jichang_dev@outlook.com?subject=Web%20Explorer%20Embed%20Integration"
@@ -298,6 +308,7 @@ export class HomePage extends LocalizedLitElement {
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
                 ${t('contact-me', 'Contact me')}
               </a>
+              </div>
             </aside>
             <div class="supports">
               <h2>${t('supported-files', 'Supported Files')}</h2>

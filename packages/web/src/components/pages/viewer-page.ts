@@ -1,5 +1,5 @@
 import { html, css } from 'lit';
-import { customElement, property } from 'lit/decorators.js';
+import { customElement, property, state } from 'lit/decorators.js';
 import { t } from '../../common/Localization';
 import '../page-layout';
 import { LocalizedLitElement } from '../localized-element';
@@ -55,6 +55,10 @@ export class ViewerPage extends LocalizedLitElement {
       transform: scale(0.95);
     }
     .embed-viewer { min-height: 100vh; }
+    .embed-viewer:has(file-viewer[fill-viewport]) {
+      height: 100dvh;
+      min-height: 0;
+    }
   `;
 
   @property({ attribute: false })
@@ -65,6 +69,9 @@ export class ViewerPage extends LocalizedLitElement {
 
   @property({ type: Boolean })
   embedMode = false;
+
+  @state()
+  private fillViewport = false;
 
   connectedCallback() {
     super.connectedCallback();
@@ -85,6 +92,10 @@ export class ViewerPage extends LocalizedLitElement {
     }));
   }
 
+  private handleViewerLayoutChange = (event: CustomEvent<{ fillViewport: boolean }>) => {
+    this.fillViewport = event.detail.fillViewport;
+  };
+
   render() {
     if (!this.file) {
       return html`<div>${t('no-file-selected', 'No file selected')}</div>`;
@@ -95,7 +106,7 @@ export class ViewerPage extends LocalizedLitElement {
     }
 
     return html`
-      <page-layout className="page--viewer">
+      <page-layout className="page--viewer" ?fill-viewport=${this.fillViewport}>
         <page-header>
           <page-toolbar>
             <button slot="left" class="back-button" @click=${this.handleBackClick}>
@@ -115,8 +126,9 @@ export class ViewerPage extends LocalizedLitElement {
             </a>
           </page-toolbar>
         </page-header>
-        <page-content>
-          <file-viewer .file=${this.file} .darkMode=${this.darkMode}></file-viewer>
+        <page-content ?fill-viewport=${this.fillViewport}>
+          <file-viewer .file=${this.file} .darkMode=${this.darkMode}
+            @viewer-layout-change=${this.handleViewerLayoutChange}></file-viewer>
         </page-content>
       </page-layout>
     `;

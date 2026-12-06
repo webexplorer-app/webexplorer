@@ -2,6 +2,7 @@ import { html, css } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 import { LocalizedLitElement } from '../localized-element';
 import { t } from '../../common/Localization';
+import { JsonRepair } from '../../common/json-repair';
 
 @customElement('vega-viewer')
 export class VegaViewer extends LocalizedLitElement {
@@ -121,19 +122,24 @@ export class VegaViewer extends LocalizedLitElement {
     }
   }
 
-  private async loadChart() {
+  private jsonRepair = new JsonRepair();
+
+  private async loadChart(repair = false) {
     if (!this.file) return;
 
     this.loading = true;
     this.error = null;
+    this.jsonRepair.reset();
+    this.sourceText = '';
 
     try {
       const text = await this.file.text();
       this.sourceText = text;
-      const spec = JSON.parse(text);
+      const spec = this.jsonRepair.parse(text, repair) as Record<string, unknown>;
+      this.sourceText = this.jsonRepair.text;
 
       // Detect spec type
-      if (spec.$schema) {
+      if (typeof spec.$schema === 'string') {
         if (spec.$schema.includes('vega-lite')) {
           this.specType = 'vega-lite';
         } else {
@@ -189,11 +195,13 @@ export class VegaViewer extends LocalizedLitElement {
     if (this.error) {
       return html`
         <div class="error">${this.error}</div>
+        ${this.jsonRepair.render(() => { void this.loadChart(true); })}
         ${this.sourceText ? html`<div class="source-container">${this.sourceText}</div>` : ''}
       `;
     }
 
     return html`
+      ${this.jsonRepair.render(() => { void this.loadChart(true); })}
       <div>
         <div class="toolbar">
           <button class=${!this.showSource ? 'active' : ''} @click=${() => this.showSource = false}>

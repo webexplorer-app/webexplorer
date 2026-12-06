@@ -2,6 +2,7 @@ import { css, html, nothing } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 import { LocalizedLitElement } from '../localized-element';
 import { t } from '../../common/Localization';
+import { JsonRepair } from '../../common/json-repair';
 
 const MAX_CELLS = 500;
 const MAX_OUTPUT_LENGTH = 500_000;
@@ -75,17 +76,21 @@ export class NotebookViewer extends LocalizedLitElement {
   @state() private notebook: Notebook | null = null;
   @state() private loading = true;
   @state() private error: string | null = null;
+  private jsonRepair = new JsonRepair();
 
   updated(changedProperties: Map<string, unknown>) {
     if (changedProperties.has('file') && this.file) void this.loadNotebook(this.file);
   }
 
-  private async loadNotebook(file: File) {
+  private async loadNotebook(file: File, repair = false) {
     this.loading = true;
     this.error = null;
     this.notebook = null;
+    this.jsonRepair.reset();
     try {
-      const parsed = JSON.parse(await file.text()) as Notebook;
+      const text = await file.text();
+      if (this.file !== file) return;
+      const parsed = this.jsonRepair.parse(text, repair) as Notebook;
       if (!Array.isArray(parsed.cells) || typeof parsed.nbformat !== 'number') {
         throw new Error('This is not a valid Jupyter notebook');
       }
@@ -140,7 +145,10 @@ export class NotebookViewer extends LocalizedLitElement {
 
   render() {
     if (this.loading) return html`<div class="status">${t('loading', 'Loading...')}</div>`;
-    if (this.error) return html`<div class="status error">${t('failed-to-load', 'Failed to load file')}: ${this.error}</div>`;
+    if (this.error) return html`
+      <div class="status error">${t('failed-to-load', 'Failed to load file')}: ${this.error}</div>
+      ${this.jsonRepair.render(() => { if (this.file) void this.loadNotebook(this.file, true); })}
+    `;
     if (!this.notebook?.cells) return html`<div class="status">${t('no-data', 'No data')}</div>`;
 
     const cells = this.notebook.cells.slice(0, MAX_CELLS);
@@ -148,6 +156,7 @@ export class NotebookViewer extends LocalizedLitElement {
       || this.notebook.metadata?.language_info?.name
       || t('unknown', 'Unknown');
     return html`
+      ${this.jsonRepair.render(() => { if (this.file) void this.loadNotebook(this.file, true); })}
       <div class="summary">
         <span>${cells.length} ${t('cells', 'cells')}</span>
         <span>${language}</span>

@@ -2,6 +2,7 @@ import { html, css, nothing } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 import { LocalizedLitElement } from '../localized-element';
 import { t } from '../../common/Localization';
+import { JsonRepair } from '../../common/json-repair';
 
 interface TreeNode {
   key: string;
@@ -277,13 +278,15 @@ export class TreeViewer extends LocalizedLitElement {
   @state()
   private nodeCount = 0;
 
+  private jsonRepair = new JsonRepair();
+
   willUpdate(changedProperties: Map<string, unknown>) {
     if (changedProperties.has('file') && this.file) {
       this.loadFile();
     }
   }
 
-  private async loadFile() {
+  private async loadFile(repair = false) {
     if (!this.file) return;
 
     this.loading = true;
@@ -291,6 +294,7 @@ export class TreeViewer extends LocalizedLitElement {
     this.errorDetail = null;
     this.tree = null;
     this.nodeCount = 0;
+    this.jsonRepair.reset();
 
     try {
       const text = await this.file.text();
@@ -301,7 +305,7 @@ export class TreeViewer extends LocalizedLitElement {
         this.tree = this.parseXML(text);
       } else {
         this.fileType = 'json';
-        this.tree = this.parseJSON(text);
+        this.tree = this.buildTree('root', this.jsonRepair.parse(text, repair), 0);
       }
     } catch (e) {
       if (e instanceof Error) {
@@ -315,11 +319,6 @@ export class TreeViewer extends LocalizedLitElement {
     } finally {
       this.loading = false;
     }
-  }
-
-  private parseJSON(text: string): TreeNode {
-    const data = JSON.parse(text);
-    return this.buildTree('root', data, 0);
   }
 
   private parseXML(text: string): TreeNode {
@@ -616,6 +615,7 @@ export class TreeViewer extends LocalizedLitElement {
         <div class="error">
           <div>${this.error}</div>
           ${this.errorDetail ? html`<pre>${this.errorDetail}</pre>` : nothing}
+          ${this.jsonRepair.render(() => { void this.loadFile(true); })}
         </div>
       `;
     }
@@ -625,6 +625,7 @@ export class TreeViewer extends LocalizedLitElement {
     }
 
     return html`
+      ${this.jsonRepair.render(() => { void this.loadFile(true); })}
       ${this.renderToolbar()}
       <div class="container">
         ${this.renderNode(this.tree)}
