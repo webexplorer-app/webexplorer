@@ -3,6 +3,7 @@ import { customElement, property, query, state } from 'lit/decorators.js';
 import { parseDicom, type DataSet, type Element } from 'dicom-parser';
 import { LocalizedLitElement } from '../localized-element';
 import { t } from '../../common/Localization';
+import { viewerToolbar, toolbarButton } from '../viewer-toolbar';
 
 const IMPLICIT_VR_LITTLE_ENDIAN = '1.2.840.10008.1.2';
 const EXPLICIT_VR_LITTLE_ENDIAN = '1.2.840.10008.1.2.1';
@@ -44,9 +45,7 @@ export class DicomViewer extends LocalizedLitElement {
     :host { display: block; color: var(--text, #222); }
     .layout { display: grid; grid-template-columns: minmax(0, 1fr) 300px; min-height: 520px; background: #111; }
     .main { display: flex; min-width: 0; flex-direction: column; }
-    .toolbar { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 0.5rem; padding: 0.6rem; border-bottom: 1px solid #444; background: #222; color: #fff; }
-    .toolbar label { display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.8rem; }
-    .toolbar input { box-sizing: border-box; width: 90px; height: 2rem; padding: 0.3rem 0.4rem; border: 1px solid #666; border-radius: 4px; background: #111; color: #fff; }
+    .toolbar input { width: 90px; }
     button { display: inline-grid; place-items: center; min-width: 2rem; height: 2rem; padding: 0 0.55rem; border: 1px solid #666; border-radius: 4px; background: #333; color: #fff; cursor: pointer; }
     button:hover:not(:disabled) { background: #444; }
     button:disabled { opacity: 0.45; cursor: default; }
@@ -224,18 +223,18 @@ export class DicomViewer extends LocalizedLitElement {
     return html`
       <div class="layout">
         <section class="main">
-          <div class="toolbar">
-            ${this.image.frames > 1 ? html`
-              <button @click=${() => this.frame--} ?disabled=${this.frame === 0} title=${t('previous-frame', 'Previous frame')}>←</button>
+          ${viewerToolbar({
+            navigation: this.image.frames > 1 ? html`
+              ${toolbarButton(t('previous-frame', 'Previous frame'), () => this.frame--, { disabled: this.frame === 0 })}
               <span>${this.frame + 1} / ${this.image.frames}</span>
-              <button @click=${() => this.frame++} ?disabled=${this.frame === this.image.frames - 1} title=${t('next-frame', 'Next frame')}>→</button>
-            ` : null}
-            ${this.image.photometric !== 'RGB' ? html`
+              ${toolbarButton(t('next-frame', 'Next frame'), () => this.frame++, { disabled: this.frame === this.image.frames - 1 })}
+            ` : undefined,
+            tools: this.image.photometric !== 'RGB' ? html`
               <label>${t('window-center', 'Center')} <input type="number" .value=${String(this.windowCenter)} @input=${(event: InputEvent) => this.windowCenter = Number((event.target as HTMLInputElement).value)}></label>
               <label>${t('window-width', 'Width')} <input type="number" min="1" .value=${String(this.windowWidth)} @input=${(event: InputEvent) => this.windowWidth = Math.max(1, Number((event.target as HTMLInputElement).value))}></label>
-              <button @click=${this.resetWindow}>${t('reset', 'Reset')}</button>
-            ` : null}
-          </div>
+              ${toolbarButton(t('reset', 'Reset'), () => this.resetWindow())}
+            ` : undefined,
+          })}
           <div class="canvas-wrap"><canvas aria-label=${t('dicom-image', 'DICOM image')}></canvas></div>
         </section>
         <aside class="sidebar">

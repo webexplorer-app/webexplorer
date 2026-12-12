@@ -3,6 +3,7 @@ import type { PropertyValues } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 import { LocalizedLitElement } from '../localized-element';
 import { t } from '../../common/Localization';
+import { viewerToolbar, toolbarButton } from '../viewer-toolbar';
 
 // CodeMirror imports
 import { EditorView, lineNumbers, highlightActiveLine, highlightActiveLineGutter } from '@codemirror/view';
@@ -121,24 +122,6 @@ export class CodeViewer extends LocalizedLitElement {
       height: 100%;
     }
 
-    .toolbar {
-      display: flex;
-      align-items: center;
-      gap: 1rem;
-      padding: 0.5rem 1rem;
-      background: var(--code-toolbar, #21252b);
-      border-bottom: 1px solid var(--code-border, #181a1f);
-      flex-shrink: 0;
-    }
-
-    .file-info {
-      display: flex;
-      align-items: center;
-      gap: 0.5rem;
-      font-size: 0.8125rem;
-      color: var(--code-muted, #5c6370);
-    }
-
     .language-badge {
       font-size: 0.6875rem;
       padding: 0.125rem 0.5rem;
@@ -146,12 +129,6 @@ export class CodeViewer extends LocalizedLitElement {
       border-radius: 4px;
       text-transform: uppercase;
       color: #e5c07b;
-    }
-
-    .stats {
-      margin-left: auto;
-      font-size: 0.75rem;
-      color: var(--code-muted, #5c6370);
     }
 
     .editor-container {
@@ -264,35 +241,6 @@ export class CodeViewer extends LocalizedLitElement {
       color: #e06c75;
     }
 
-    .toolbar-btn {
-      display: flex;
-      align-items: center;
-      gap: 0.5rem;
-      padding: 0.25rem 0.5rem;
-      background: transparent;
-      border: 1px solid var(--code-border, #181a1f);
-      border-radius: 4px;
-      color: var(--code-muted, #5c6370);
-      font-size: 0.75rem;
-      cursor: pointer;
-      transition: all 0.15s ease;
-    }
-
-    .toolbar-btn:hover {
-      border-color: var(--code-text, #abb2bf);
-      color: var(--code-text, #abb2bf);
-    }
-
-    .toolbar-btn:disabled {
-      opacity: 0.5;
-      cursor: not-allowed;
-    }
-
-    .toolbar-btn.active {
-      background: var(--code-active, #2c313a);
-      border-color: #61afef;
-      color: #61afef;
-    }
   `;
 
   @property({ attribute: false })
@@ -540,39 +488,24 @@ export class CodeViewer extends LocalizedLitElement {
 
   private renderToolbar() {
     const canPrettify = this.getPrettierParser(this.language) !== null;
-    return html`
-      <div class="toolbar">
-        <div class="file-info">
-          <span class="language-badge">${this.language}</span>
-        </div>
-        ${this.hasPreview() ? html`
-          <button 
-            class="toolbar-btn ${this.showPreview ? 'active' : ''}"
-            @click=${() => this.showPreview = !this.showPreview}
-          >
-            ${t('preview', 'Preview')}
-          </button>
-        ` : nothing}
-        <button 
-          class="toolbar-btn ${this.wordWrap ? 'active' : ''}"
-          @click=${() => this.wordWrap = !this.wordWrap}
-        >
-          ${t('word-wrap', 'Word Wrap')}
-        </button>
-        ${canPrettify ? html`
-          <button 
-            class="toolbar-btn ${this.prettified ? 'active' : ''}"
-            ?disabled=${this.formatting}
-            @click=${() => this.togglePrettify()}
-          >
-            ${this.formatting ? t('formatting', 'Formatting...') : t('prettify', 'Prettify')}
-          </button>
-        ` : nothing}
-        <div class="stats">
-          ${this.lineCount} ${t('lines', 'lines')} · ${this.formatFileSize(this.file?.size || 0)}
-        </div>
-      </div>
-    `;
+    return viewerToolbar({
+      view: html`
+        ${this.hasPreview()
+          ? toolbarButton(t('preview', 'Preview'), () => this.showPreview = !this.showPreview, { pressed: this.showPreview })
+          : nothing}
+        ${toolbarButton(t('word-wrap', 'Word Wrap'), () => this.wordWrap = !this.wordWrap, { pressed: this.wordWrap })}
+        ${canPrettify
+          ? toolbarButton(
+            this.formatting ? t('formatting', 'Formatting...') : t('prettify', 'Prettify'),
+            () => this.togglePrettify(),
+            { pressed: this.prettified, disabled: this.formatting },
+          ) : nothing}
+      `,
+      info: html`
+        <span class="language-badge">${this.language}</span>
+        ${this.lineCount} ${t('lines', 'lines')} · ${this.formatFileSize(this.file?.size || 0)}
+      `,
+    });
   }
 
   render() {

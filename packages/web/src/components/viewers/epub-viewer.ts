@@ -4,6 +4,7 @@ import { createArchiveWorker } from '../../common/archive-worker';
 import { parse, type EPub } from '@webexplorer/epub';
 import type { ArchiveEntry } from '@webexplorer/archive';
 import { t } from '../../common/Localization';
+import { viewerToolbar, toolbarButton } from '../viewer-toolbar';
 import { LocalizedLitElement } from '../localized-element';
 
 @customElement('epub-viewer')
@@ -16,24 +17,6 @@ export class EPubViewer extends LocalizedLitElement {
     }
     .epub-controls {
       margin-bottom: 1rem;
-      display: flex;
-      align-items: center;
-      gap: 0.5rem;
-    }
-    .epub-controls button {
-      padding: 0.5rem 1rem;
-      border: 1px solid var(--border, #ccc);
-      border-radius: 4px;
-      background: var(--surface, white);
-      color: var(--text, #333);
-      cursor: pointer;
-    }
-    .epub-controls button:hover:not(:disabled) {
-      background: var(--surface-hover, #f0f0f0);
-    }
-    .epub-controls button:disabled {
-      opacity: 0.5;
-      cursor: not-allowed;
     }
     .epub-controls span {
       color: var(--text-secondary, #666);
@@ -349,23 +332,16 @@ export class EPubViewer extends LocalizedLitElement {
 
     return html`
       <div class="epub-viewer">
-        <div class="epub-controls">
-          <button
-            type="button"
-            ?disabled=${this.index === 0}
-            @click=${this.handlePrev}
-          >
-            ${t('prev', 'Prev')}
-          </button>
-          <span>${currentPage} / ${totalPages}</span>
-          <button
-            type="button"
-            ?disabled=${this.index === this.epub.spine.itemRefs.length - 1}
-            @click=${this.handleNext}
-          >
-            ${t('next', 'Next')}
-          </button>
-        </div>
+        ${viewerToolbar({
+          className: 'epub-controls',
+          navigation: html`
+            ${toolbarButton(t('prev', 'Prev'), () => this.handlePrev(), { disabled: this.index === 0 })}
+            <span>${currentPage} / ${totalPages}</span>
+            ${toolbarButton(t('next', 'Next'), () => this.handleNext(), {
+              disabled: this.index === this.epub.spine.itemRefs.length - 1,
+            })}
+          `,
+        })}
         <div>
           <iframe
             title=${this.epub.metadata.title}

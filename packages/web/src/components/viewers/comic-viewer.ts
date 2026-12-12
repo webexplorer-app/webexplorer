@@ -2,6 +2,7 @@ import { html, css } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 import { LocalizedLitElement } from '../localized-element';
 import { t } from '../../common/Localization';
+import { viewerToolbar, toolbarButton } from '../viewer-toolbar';
 import { createArchiveWorker } from '../../common/archive-worker';
 import type { Remote } from 'comlink';
 import type { ArchiveWorker } from '../../worker/ArchiveWorker';
@@ -25,61 +26,11 @@ export class ComicViewer extends LocalizedLitElement {
       flex-direction: column;
     }
 
-    .toolbar {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      gap: 1rem;
-      padding: 0.75rem 1rem;
-      background: var(--surface, #2a2a2a);
-      border-bottom: 1px solid var(--border, #444);
-      flex-shrink: 0;
-    }
-
-    .toolbar button {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      padding: 0.5rem;
-      border: none;
-      background: var(--surface-hover, #3a3a3a);
-      color: var(--text-primary, #fff);
-      border-radius: 4px;
-      cursor: pointer;
-      transition: background 0.2s;
-    }
-
-    .toolbar button:hover:not(:disabled) {
-      background: var(--surface-active, #4a4a4a);
-    }
-
-    .toolbar button:disabled {
-      opacity: 0.5;
-      cursor: not-allowed;
-    }
-
-    .toolbar button svg {
-      width: 1.25rem;
-      height: 1.25rem;
-    }
-
     .page-info {
       font-size: 0.875rem;
       color: var(--text-primary, #fff);
       min-width: 80px;
       text-align: center;
-    }
-
-    .view-mode {
-      display: flex;
-      gap: 0.25rem;
-      margin-left: 1rem;
-      padding-left: 1rem;
-      border-left: 1px solid var(--border, #444);
-    }
-
-    .view-mode button.active {
-      background: var(--primary, #3b82f6);
     }
 
     .viewer {
@@ -331,42 +282,17 @@ export class ComicViewer extends LocalizedLitElement {
     const hasPrev = this.currentPage > 0;
     const hasNext = this.currentPage < this.pages.length - 1;
 
-    return html`
-      <div class="toolbar">
-        <button @click=${this.prevPage} ?disabled=${!hasPrev} title="${t('prev', 'Previous')}">
-          <svg viewBox="0 0 24 24" fill="currentColor">
-            <path d="M15.41 7.41L14 6l-6 6 6 6 1.41-1.41L10.83 12z"/>
-          </svg>
-        </button>
+    return viewerToolbar({
+      navigation: html`
+        ${toolbarButton(t('prev', 'Previous'), () => this.prevPage(), { disabled: !hasPrev })}
         <span class="page-info">${this.currentPage + 1} / ${this.pages.length}</span>
-        <button @click=${this.nextPage} ?disabled=${!hasNext} title="${t('next', 'Next')}">
-          <svg viewBox="0 0 24 24" fill="currentColor">
-            <path d="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/>
-          </svg>
-        </button>
-        
-        <div class="view-mode">
-          <button 
-            class=${this.viewMode === 'single' ? 'active' : ''}
-            @click=${() => this.viewMode = 'single'}
-            title="${t('single-page', 'Single Page')}"
-          >
-            <svg viewBox="0 0 24 24" fill="currentColor">
-              <path d="M14 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8l-6-6zm4 18H6V4h7v5h5v11z"/>
-            </svg>
-          </button>
-          <button 
-            class=${this.viewMode === 'double' ? 'active' : ''}
-            @click=${() => this.viewMode = 'double'}
-            title="${t('double-page', 'Double Page')}"
-          >
-            <svg viewBox="0 0 24 24" fill="currentColor">
-              <path d="M3 5v14h18V5H3zm8 12H5V7h6v10zm8 0h-6V7h6v10z"/>
-            </svg>
-          </button>
-        </div>
-      </div>
-    `;
+        ${toolbarButton(t('next', 'Next'), () => this.nextPage(), { disabled: !hasNext })}
+      `,
+      view: html`
+        ${toolbarButton(t('single-page', 'Single Page'), () => this.viewMode = 'single', { pressed: this.viewMode === 'single' })}
+        ${toolbarButton(t('double-page', 'Double Page'), () => this.viewMode = 'double', { pressed: this.viewMode === 'double' })}
+      `,
+    });
   }
 
   private renderViewer() {

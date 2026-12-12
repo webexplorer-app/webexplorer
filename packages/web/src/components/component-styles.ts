@@ -110,6 +110,54 @@ export const toolbarStyles = css`
     border: 0;
     background: transparent;
   }
+
+  .ui-toolbar {
+    justify-content: flex-start;
+    flex-shrink: 0;
+    min-width: 0;
+  }
+
+  .ui-toolbar .ui-toolbar-group {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--ui-gap, 0.5rem);
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .ui-toolbar .ui-toolbar-group + .ui-toolbar-group {
+    padding-inline-start: var(--ui-gap, 0.5rem);
+    border-inline-start: 1px solid var(--border, #ddd);
+  }
+
+  .ui-toolbar .ui-toolbar-info {
+    margin-inline-start: auto;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    color: var(--text-secondary, #666);
+    font-size: var(--ui-font-size, 0.875rem);
+  }
+
+  .ui-toolbar label {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--ui-gap, 0.5rem);
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .ui-toolbar :is(input, select) {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .ui-toolbar .ui-toolbar-button svg {
+    width: 1.25rem;
+    height: 1.25rem;
+    flex-shrink: 0;
+  }
 `;
 
 export const panelStyles = css`

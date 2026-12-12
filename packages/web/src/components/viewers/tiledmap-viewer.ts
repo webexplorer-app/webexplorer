@@ -3,6 +3,7 @@ import { loadTiledMapAsset, type FetchFn } from 'pixi-tiledmap';
 import { css, html } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 import { t } from '../../common/Localization';
+import { viewerToolbar, previewSourceButtons, toolbarButton } from '../viewer-toolbar';
 import { LocalizedLitElement } from '../localized-element';
 
 const MIN_SCALE = 0.05;
@@ -13,42 +14,6 @@ export class TiledMapViewer extends LocalizedLitElement {
   static styles = css`
     :host {
       display: block;
-    }
-
-    .toolbar {
-      display: flex;
-      gap: 0.5rem;
-      padding: 0.75rem 1rem;
-      background: var(--surface-alt, #f5f5f5);
-      border-bottom: 1px solid var(--border, #ddd);
-      align-items: center;
-    }
-
-    button {
-      padding: 0.375rem 0.75rem;
-      border: 1px solid var(--border, #ddd);
-      background: var(--background, #fff);
-      color: var(--text-primary, #333);
-      border-radius: 4px;
-      font: inherit;
-      font-size: 0.8125rem;
-      cursor: pointer;
-    }
-
-    button:hover {
-      background: var(--surface-hover, #e8e8e8);
-    }
-
-    button.active {
-      background: var(--primary, #3b82f6);
-      color: white;
-      border-color: var(--primary, #3b82f6);
-    }
-
-    .info {
-      margin-left: auto;
-      color: var(--text-muted, #666);
-      font-size: 0.8125rem;
     }
 
     .viewport {
@@ -318,18 +283,21 @@ export class TiledMapViewer extends LocalizedLitElement {
     }
 
     return html`
-      <div class="toolbar">
-        <button class=${!this.showSource ? 'active' : ''} @click=${this.showPreview}>
-          ${t('preview', 'Preview')}
-        </button>
-        <button class=${this.showSource ? 'active' : ''} @click=${() => this.showSource = true}>
-          ${t('text', 'Text')}
-        </button>
-        <button @click=${() => this.zoom(1.25)} aria-label="Zoom in">+</button>
-        <button @click=${() => this.zoom(0.8)} aria-label="Zoom out">-</button>
-        <button @click=${this.fitMap}>${t('reset', 'Reset')}</button>
-        <span class="info">${this.mapInfo}</span>
-      </div>
+      ${viewerToolbar({
+        view: previewSourceButtons(this.showSource, () => this.showPreview(), () => this.showSource = true),
+        tools: html`
+          ${toolbarButton(t('zoom-in', 'Zoom in'), () => this.zoom(1.25), {
+            disabled: this.showSource || this.loading || !!this.error, icon: html`+`,
+          })}
+          ${toolbarButton(t('zoom-out', 'Zoom out'), () => this.zoom(0.8), {
+            disabled: this.showSource || this.loading || !!this.error, icon: html`-`,
+          })}
+          ${toolbarButton(t('reset', 'Reset'), () => this.fitMap(), {
+            disabled: this.showSource || this.loading || !!this.error,
+          })}
+        `,
+        info: html`${this.mapInfo}`,
+      })}
       ${this.loading ? html`<div class="loading">${t('loading', 'Loading...')}</div>` : ''}
       ${this.error ? html`<div class="error">${this.error}</div>` : ''}
       ${this.showSource ? html`<div class="source">${this.sourceText}</div>` : ''}

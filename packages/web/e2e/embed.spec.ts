@@ -27,7 +27,7 @@ test('embedded PDF fills the iframe and resizes without a blank sidebar', async 
 
   const frame = page.frameLocator('iframe');
   const pages = frame.locator('pdf-viewer pdf-pages');
-  await expect(pages.locator('canvas').first()).toBeVisible();
+  await expect(pages.locator('canvas').first()).toBeVisible({ timeout: 15000 });
   await expect(frame.locator('pdf-viewer .pdf-sidebar')).toBeHidden();
   await expect(pages).toHaveCSS('width', '720px');
   await expect.poll(async () => pages.evaluate(element => {

@@ -2,6 +2,7 @@ import { html, css, nothing } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 import { LocalizedLitElement } from '../localized-element';
 import { t } from '../../common/Localization';
+import { viewerToolbar, toolbarButton } from '../viewer-toolbar';
 
 interface LogEntry {
   line: number;
@@ -26,17 +27,6 @@ export class LogViewer extends LocalizedLitElement {
       flex-direction: column;
     }
 
-    .toolbar {
-      display: flex;
-      align-items: center;
-      gap: 0.75rem;
-      padding: 0.5rem 1rem;
-      background: var(--log-toolbar, #252526);
-      border-bottom: 1px solid var(--log-border, #3c3c3c);
-      flex-shrink: 0;
-      flex-wrap: wrap;
-    }
-
     .search-box {
       flex: 1;
       min-width: 200px;
@@ -55,61 +45,6 @@ export class LogViewer extends LocalizedLitElement {
     }
 
     .search-box::placeholder {
-      color: var(--log-muted, #808080);
-    }
-
-    .filter-buttons {
-      display: flex;
-      gap: 0.25rem;
-    }
-
-    .filter-btn {
-      display: flex;
-      align-items: center;
-      gap: 0.25rem;
-      padding: 0.25rem 0.5rem;
-      background: transparent;
-      border: 1px solid var(--log-border, #3c3c3c);
-      border-radius: 4px;
-      color: var(--log-muted, #808080);
-      font-size: 0.75rem;
-      cursor: pointer;
-      transition: all 0.2s;
-    }
-
-    .filter-btn:hover {
-      border-color: var(--log-text, #d4d4d4);
-      color: var(--log-text, #d4d4d4);
-    }
-
-    .filter-btn.active {
-      background: var(--log-active, #094771);
-      border-color: var(--primary, #0078d4);
-      color: var(--log-text, #d4d4d4);
-    }
-
-    .filter-btn .count {
-      background: rgba(255,255,255,0.1);
-      padding: 0.125rem 0.375rem;
-      border-radius: 10px;
-      font-size: 0.6875rem;
-    }
-
-    .filter-btn.error { color: #f48771; }
-    .filter-btn.error.active { background: rgba(244, 135, 113, 0.2); border-color: #f48771; }
-    
-    .filter-btn.warn { color: #cca700; }
-    .filter-btn.warn.active { background: rgba(204, 167, 0, 0.2); border-color: #cca700; }
-    
-    .filter-btn.info { color: #3794ff; }
-    .filter-btn.info.active { background: rgba(55, 148, 255, 0.2); border-color: #3794ff; }
-    
-    .filter-btn.debug { color: #b5cea8; }
-    .filter-btn.debug.active { background: rgba(181, 206, 168, 0.2); border-color: #b5cea8; }
-
-    .stats {
-      margin-left: auto;
-      font-size: 0.75rem;
       color: var(--log-muted, #808080);
     }
 
@@ -428,33 +363,27 @@ export class LogViewer extends LocalizedLitElement {
   private renderToolbar() {
     const levels = ['error', 'warn', 'info', 'debug'] as const;
     
-    return html`
-      <div class="toolbar">
+    return viewerToolbar({
+      tools: html`
         <input 
           type="text" 
           class="search-box"
           placeholder="${t('search-logs', 'Search logs...')}"
+          aria-label=${t('search-logs', 'Search logs...')}
           .value=${this.searchQuery}
           @input=${(e: Event) => this.searchQuery = (e.target as HTMLInputElement).value}
         />
         
-        <div class="filter-buttons">
-          ${levels.map(level => html`
-            <button 
-              class="filter-btn ${level} ${this.activeFilters.has(level) ? 'active' : ''}"
-              @click=${() => this.toggleFilter(level)}
-            >
-              ${level.toUpperCase()}
-              <span class="count">${this.levelCounts[level] || 0}</span>
-            </button>
-          `)}
-        </div>
-        
-        <div class="stats">
+        ${levels.map(level => toolbarButton(
+          `${level.toUpperCase()} (${this.levelCounts[level] || 0})`,
+          () => this.toggleFilter(level),
+          { pressed: this.activeFilters.has(level) },
+        ))}
+      `,
+      info: html`
           ${t('showing', 'Showing')} ${this.filteredEntries.length} / ${this.entries.length} ${t('lines', 'lines')}
-        </div>
-      </div>
-    `;
+      `,
+    });
   }
 
   private renderEntry(entry: LogEntry) {

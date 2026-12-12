@@ -32,6 +32,16 @@ export interface SupportedFileType {
 export const SUPPORTED_FILE_TYPES: SupportedFileType[] = [
   // Documents
   {
+    id: 'naodoc',
+    nameKey: 'naodoc-file',
+    defaultName: 'Nao Document',
+    extensions: ['naodoc'],
+    mimeTypes: ['application/vnd.nao.document'],
+    viewer: 'naodoc-viewer',
+    lazyLoad: true,
+    category: 'document',
+  },
+  {
     id: 'pdf',
     nameKey: 'pdf-file',
     defaultName: 'PDF File',
@@ -345,13 +355,17 @@ export const SUPPORTED_FILE_TYPES: SupportedFileType[] = [
     id: 'three',
     nameKey: 'threed-model-file',
     defaultName: '3D Model File',
-    extensions: ['gltf', 'glb', 'stl', '3mf', 'obj'],
+    extensions: ['gltf', 'glb', 'stl', '3mf', 'obj', 'fbx', 'blend', 'mtl'],
     mimeTypes: [
       'model/stl',
       'model/gltf-binary',
       'model/gltf+json',
       'model/obj',
       'model/3mf',
+      'application/x-blender',
+      'application/x-fbx',
+      'model/fbx',
+      'model/mtl',
     ],
     viewer: 'three-viewer',
     lazyLoad: true,

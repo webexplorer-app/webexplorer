@@ -3,6 +3,7 @@ import { StyledLitElement } from './styled-element';
 import { customElement, property, state } from 'lit/decorators.js';
 import { detectMimeType, mimeType } from '../common/file';
 import { getFileTypeByMime, getFileTypeByExtension } from '../common/supported-types';
+import type { SupportedFormat } from './viewers/three-viewer';
 
 // Import viewer components that are always loaded (small/common)
 import './viewers/image-viewer';
@@ -15,6 +16,7 @@ import './viewers/default-viewer';
 const VIEWER_LOADERS: Record<string, () => Promise<unknown>> = {
   'pdf-viewer': () => import('./viewers/pdf-viewer'),
   'word-viewer': () => import('./viewers/word-viewer'),
+  'naodoc-viewer': () => import('./viewers/naodoc-viewer'),
   'excel-viewer': () => import('./viewers/excel-viewer'),
   'powerpoint-viewer': () => import('./viewers/powerpoint-viewer'),
   'rtf-viewer': () => import('./viewers/rtf-viewer'),
@@ -222,8 +224,19 @@ export class FileViewer extends StyledLitElement {
     }
   }
 
-  private getThreeFormat(): string {
+  private getThreeFormat(): SupportedFormat {
     if (!this.file) return 'gltf';
+    const extension = this.file.name.split('.').pop()?.toLowerCase();
+    switch (extension) {
+      case 'glb':
+      case 'gltf': return 'gltf';
+      case 'stl':
+      case 'obj':
+      case '3mf':
+      case 'fbx':
+      case 'blend':
+      case 'mtl': return extension;
+    }
     const fileType = mimeType(this.file);
     switch (fileType) {
       case 'model/stl': return 'stl';
@@ -231,6 +244,10 @@ export class FileViewer extends StyledLitElement {
       case 'model/gltf+json': return 'gltf';
       case 'model/obj': return 'obj';
       case 'model/3mf': return '3mf';
+      case 'application/x-blender': return 'blend';
+      case 'application/x-fbx':
+      case 'model/fbx': return 'fbx';
+      case 'model/mtl': return 'mtl';
       default: return 'gltf';
     }
   }
@@ -251,6 +268,8 @@ export class FileViewer extends StyledLitElement {
         return html`<pdf-viewer .file=${file}></pdf-viewer>`;
       case 'word':
         return html`<word-viewer .file=${file}></word-viewer>`;
+      case 'naodoc':
+        return html`<naodoc-viewer .file=${file}></naodoc-viewer>`;
       case 'excel':
         return html`<excel-viewer .file=${file}></excel-viewer>`;
       case 'powerpoint':

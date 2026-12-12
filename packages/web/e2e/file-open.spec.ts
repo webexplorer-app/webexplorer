@@ -37,6 +37,182 @@ async function expectViewerLoaded(page: Page, viewerTag: string, timeout = 15000
 }
 
 test.describe('Unified component styling', () => {
+  for (const [file, tag, content] of [
+    ['test.svg', 'image-viewer'],
+    ['test.md', 'markdown-viewer'],
+    ['toolbar.rtf', 'rtf-viewer', String.raw`{\rtf1\ansi{\fonttbl{\f0 Times New Roman;}}\f0\fs24 Toolbar test.\par}`],
+    ['test.dot', 'graphviz-viewer'],
+    ['test.mermaid', 'mermaid-viewer'],
+    ['test.geojson', 'geojson-viewer'],
+    ['test.vg.json', 'vega-viewer'],
+    ['test.tmj', 'tiledmap-viewer'],
+    ['toolbar.drawio', 'drawio-viewer', '<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/></root></mxGraphModel>'],
+    ['toolbar.excalidraw', 'excalidraw-viewer', '{"type":"excalidraw","elements":[]}'],
+    ['toolbar.puml', 'plantuml-viewer', '@startuml\nAlice -> Bob: Toolbar test\n@enduml'],
+  ]) {
+    test(`${tag} shares preview/source ordering, toggle semantics, and narrow layout`, async ({ page }) => {
+      await page.setViewportSize({ width: 375, height: 812 });
+      if (tag === 'plantuml-viewer') {
+        await page.route('https://www.plantuml.com/**', route => route.fulfill({
+          contentType: 'image/svg+xml',
+          body: '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"/>',
+        }));
+      }
+      await page.goto('/');
+      if (content) {
+        await page.locator('file-picker input[type="file"]').setInputFiles({
+          name: file,
+          mimeType: 'text/plain',
+          buffer: Buffer.from(content),
+        });
+      } else {
+        await openFile(page, file);
+      }
+      await expectViewerLoaded(page, tag);
+      const toolbar = page.locator(tag).getByRole('toolbar', { name: 'File viewer', exact: true });
+      await expect(toolbar).toBeVisible({ timeout: 15000 });
+      const view = toolbar.getByRole('group', { name: 'View', exact: true });
+      const preview = view.getByRole('button', { name: 'Preview', exact: true });
+      const source = view.getByRole('button', { name: 'Text', exact: true });
+      await expect(view.getByRole('button').first()).toHaveAccessibleName('Preview');
+      await source.click();
+      await expect(source).toHaveAttribute('aria-pressed', 'true');
+      await expect(preview).toHaveAttribute('aria-pressed', 'false');
+      await expect(page.locator(`${tag} .source-container, ${tag} .source`)).toBeVisible();
+      if (tag === 'tiledmap-viewer') {
+        await expect(toolbar.getByRole('button', { name: 'Zoom in', exact: true })).toBeDisabled();
+      }
+      await source.press('Home');
+      await expect(preview).toBeFocused();
+      await preview.press('ArrowRight');
+      await expect(source).toBeFocused();
+      await preview.click();
+      await expect(preview).toHaveAttribute('aria-pressed', 'true');
+      await expect(source).toHaveAttribute('aria-pressed', 'false');
+      for (const button of await toolbar.getByRole('button').all()) {
+        const bounds = await button.boundingBox();
+        expect(bounds).not.toBeNull();
+        expect(bounds!.x).toBeGreaterThanOrEqual(0);
+        expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(375);
+      }
+    });
+  }
+
+  test('toolbar groups preserve filtering and native input keys', async ({ page }) => {
+    await page.goto('/');
+    await openFile(page, 'test.log');
+    const toolbar = page.locator('log-viewer').getByRole('toolbar');
+    const tools = toolbar.getByRole('group', { name: 'Tools', exact: true });
+    const error = tools.getByRole('button', { name: 'ERROR (1)', exact: true });
+    await expect(error).toHaveAttribute('aria-pressed', 'true');
+    await error.click();
+    await expect(error).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.locator('log-viewer .log-row')).toHaveCount(3);
+    const search = tools.getByRole('textbox', { name: 'Search logs...' });
+    await search.fill('Application');
+    await expect(page.locator('log-viewer .log-row')).toHaveCount(1);
+    await search.press('Home');
+    await search.press('ArrowRight');
+    await search.press('x');
+    await expect(search).toHaveValue('Axpplication');
+  });
+
+  test('toolbar grouping preserves tree search and graphviz engine selection', async ({ page }) => {
+    await page.goto('/');
+    await openFile(page, 'test.json');
+    const tree = page.locator('tree-viewer');
+    const toolbar = tree.getByRole('toolbar');
+    await expect(toolbar.getByRole('group', { name: 'View', exact: true })).toBeVisible();
+    await expect(toolbar.getByRole('group', { name: 'Tools', exact: true })).toBeVisible();
+    await toolbar.getByRole('button', { name: 'Collapse All' }).click();
+    await expect(tree.locator('.children')).toHaveCount(0);
+    await toolbar.getByRole('button', { name: 'Expand All' }).click();
+    await expect(tree.locator('.children')).toHaveCount(1);
+    await toolbar.getByRole('textbox', { name: 'Search...' }).fill('description');
+    await expect(tree.locator('.node-row.highlight')).toHaveCount(1);
+    await expect(tree.locator('.node-row.highlight')).toContainText('description');
+
+    await page.goto('/');
+    await openFile(page, 'test.dot');
+    const graph = page.locator('graphviz-viewer').getByRole('toolbar');
+    const engine = graph.getByRole('combobox', { name: 'Engine:' });
+    await engine.selectOption('neato');
+    await expect(engine).toHaveValue('neato');
+    await engine.press('Home');
+    await expect(engine).toHaveValue('dot');
+    await expect(graph.getByRole('button', { name: 'Preview', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  test('code display controls remain read-only and reversible', async ({ page }) => {
+    await page.goto('/');
+    await page.locator('file-picker input[type="file"]').setInputFiles({
+      name: 'toolbar.js',
+      mimeType: 'text/javascript',
+      buffer: Buffer.from('const value={answer:42};'),
+    });
+    const viewer = page.locator('code-viewer');
+    await expect(viewer.getByRole('toolbar', { name: 'File viewer', exact: true })).toBeVisible({ timeout: 15000 });
+    const view = viewer.getByRole('group', { name: 'View', exact: true });
+    const wrap = view.getByRole('button', { name: 'Word Wrap', exact: true });
+    const prettify = view.getByRole('button', { name: 'Prettify', exact: true });
+    await expect(prettify).toHaveAttribute('aria-pressed', 'true');
+    await prettify.click();
+    await expect(prettify).toHaveAttribute('aria-pressed', 'false');
+    await expect(viewer.locator('.cm-content')).toHaveText('const value={answer:42};');
+    await prettify.click();
+    await expect(prettify).toHaveAttribute('aria-pressed', 'true');
+    await expect(viewer.locator('.cm-content')).toContainText('answer: 42');
+    const pressed = await wrap.getAttribute('aria-pressed');
+    await wrap.click();
+    await expect(wrap).toHaveAttribute('aria-pressed', pressed === 'true' ? 'false' : 'true');
+    await expect(viewer.locator('.cm-content')).toHaveAttribute('contenteditable', 'false');
+    await expect(viewer.getByRole('group', { name: 'Edit', exact: true })).toHaveCount(0);
+    await expect.poll(() => viewer.evaluate(async element => {
+      const file = (element as HTMLElement & { file: File }).file;
+      return file.text();
+    })).toBe('const value={answer:42};');
+  });
+
+  test('toolbar keyboard navigation skips disabled buttons and preserves native activation', async ({ page }) => {
+    await page.goto('/');
+    await page.evaluate(async () => {
+      const toolbarModule = '/src/components/viewer-toolbar.ts';
+      const baseModule = '/src/components/styled-element.ts';
+      const { viewerToolbar, toolbarButton } = await import(toolbarModule);
+      const { StyledLitElement } = await import(baseModule);
+      customElements.define('toolbar-test', class extends StyledLitElement {
+        render() {
+          return viewerToolbar({
+            navigation: toolbarButton('Previous', () => {}, { disabled: true }),
+            view: toolbarButton('Preview', () => {}),
+            tools: toolbarButton('Reset', () => {}, { disabled: true }),
+            edit: toolbarButton('Edit', () => { this.dataset.activated = 'true'; }),
+            actions: toolbarButton('Save', () => {}, { disabled: true }),
+          });
+        }
+      });
+      document.addEventListener('keydown', event => {
+        if (event.key === ' ') document.body.dataset.shortcut = 'triggered';
+      });
+      document.body.append(document.createElement('toolbar-test'));
+    });
+    const toolbar = page.locator('toolbar-test').getByRole('toolbar');
+    const preview = toolbar.getByRole('button', { name: 'Preview', exact: true });
+    const edit = toolbar.getByRole('group', { name: 'Edit', exact: true }).getByRole('button');
+    await preview.focus();
+    await preview.press('ArrowRight');
+    await expect(edit).toBeFocused();
+    await edit.press('ArrowRight');
+    await expect(preview).toBeFocused();
+    await preview.press('End');
+    await expect(edit).toBeFocused();
+    await edit.press('Space');
+    await expect(page.locator('toolbar-test')).toHaveAttribute('data-activated', 'true');
+    await expect(page.locator('body')).not.toHaveAttribute('data-shortcut');
+    await edit.press('Home');
+    await expect(preview).toBeFocused();
+  });
+
   for (const dark of [false, true]) {
     test(`shares toolbar and control styles in ${dark ? 'dark' : 'light'} mode`, async ({ page }) => {
       await page.emulateMedia({ colorScheme: dark ? 'dark' : 'light' });
@@ -425,6 +601,22 @@ test.describe('File Opening - Code', () => {
   test('opens XML file', async ({ page }) => {
     await openFile(page, 'test.xml');
     await expectViewerLoaded(page, 'tree-viewer');
+  });
+
+  test('preserves XML attributes, comments, CDATA and text in the shared tree', async ({ page }) => {
+    await page.waitForLoadState('networkidle');
+    await page.locator('file-picker input[type="file"]').setInputFiles({
+      name: 'tree.xml', mimeType: 'application/xml',
+      buffer: Buffer.from('<root owner="Writer"><!--Literal comment--><item><![CDATA[<raw>]]>Plain text</item></root>'),
+    });
+    const tree = page.locator('tree-viewer');
+    await tree.getByRole('button', { name: 'Expand All', exact: true }).click();
+    await expect(tree.locator('.tag-name')).toHaveText(['<root>', '<item>']);
+    await expect(tree.locator('.attr-name')).toHaveText('owner');
+    await expect(tree.locator('.attr-value')).toHaveText('"Writer"');
+    await expect(tree.locator('.comment')).toHaveText('<!-- Literal comment -->');
+    await expect(tree.locator('.cdata')).toHaveText('<![CDATA[<raw>]]>');
+    await expect(tree.locator('.text-content')).toHaveText('Plain text');
   });
 
   test('opens YAML file', async ({ page }) => {

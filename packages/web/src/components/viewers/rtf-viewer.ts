@@ -3,6 +3,7 @@ import { customElement, property, state } from 'lit/decorators.js';
 import { LocalizedLitElement } from '../localized-element';
 import { EMFJS, RTFJS, WMFJS } from 'rtf.js';
 import { t } from '../../common/Localization';
+import { viewerToolbar, previewSourceButtons } from '../viewer-toolbar';
 
 // Disable logging for rtf.js libraries
 RTFJS.loggingEnabled(false);
@@ -19,39 +20,9 @@ export class RtfViewer extends LocalizedLitElement {
     }
 
     .toolbar {
-      display: flex;
-      gap: 0.5rem;
-      padding: 0.75rem 1rem;
-      background: var(--surface-alt, #f5f5f5);
-      border-bottom: 1px solid var(--border, #ddd);
       position: sticky;
       top: 0;
       z-index: 10;
-      align-items: center;
-    }
-
-    .toolbar button {
-      display: flex;
-      align-items: center;
-      gap: 0.25rem;
-      padding: 0.375rem 0.75rem;
-      border: 1px solid var(--border, #ddd);
-      background: var(--background, #fff);
-      color: var(--text-primary, #333);
-      border-radius: 4px;
-      font-size: 0.8125rem;
-      cursor: pointer;
-      transition: all 0.2s;
-    }
-
-    .toolbar button:hover {
-      background: var(--surface-hover, #e8e8e8);
-    }
-
-    .toolbar button.active {
-      background: var(--primary, #3b82f6);
-      color: white;
-      border-color: var(--primary, #3b82f6);
     }
 
     .source-container {
@@ -181,14 +152,9 @@ export class RtfViewer extends LocalizedLitElement {
 
     return html`
       <div class="rtf-viewer">
-        <div class="toolbar">
-          <button class=${!this.showSource ? 'active' : ''} @click=${() => this.showSource = false}>
-            ${t('preview', 'Preview')}
-          </button>
-          <button class=${this.showSource ? 'active' : ''} @click=${() => this.showSource = true}>
-            ${t('text', 'Text')}
-          </button>
-        </div>
+        ${viewerToolbar({
+          view: previewSourceButtons(this.showSource, () => this.showSource = false, () => this.showSource = true),
+        })}
         ${this.showSource
           ? html`<div class="source-container">${this.sourceText}</div>`
           : html`

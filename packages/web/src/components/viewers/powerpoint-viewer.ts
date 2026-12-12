@@ -4,6 +4,7 @@ import { LocalizedLitElement } from '../localized-element';
 import { createArchiveWorker } from '../../common/archive-worker';
 import type { ArchiveEntry } from '@webexplorer/archive';
 import { t } from '../../common/Localization';
+import { viewerToolbar, toolbarButton } from '../viewer-toolbar';
 
 interface Slide {
   index: number;
@@ -21,29 +22,7 @@ export class PowerPointViewer extends LocalizedLitElement {
     .pptx-viewer {
     }
     .controls {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      gap: 1rem;
       margin-bottom: 1rem;
-    }
-    .controls button {
-      padding: 0.5rem 1rem;
-      border: 1px solid var(--border, #ccc);
-      border-radius: 4px;
-      background: var(--surface, white);
-      color: var(--text, #333);
-      cursor: pointer;
-      display: flex;
-      align-items: center;
-      gap: 0.5rem;
-    }
-    .controls button:hover:not(:disabled) {
-      background: var(--surface-hover, #f0f0f0);
-    }
-    .controls button:disabled {
-      opacity: 0.5;
-      cursor: not-allowed;
     }
     .slide-indicator {
       color: var(--text-secondary, #666);
@@ -299,17 +278,14 @@ export class PowerPointViewer extends LocalizedLitElement {
 
     return html`
       <div class="pptx-viewer">
-        <div class="controls">
-          <button @click=${this.prevSlide} ?disabled=${this.currentSlide === 0}>
-            ← ${t('prev', 'Prev')}
-          </button>
-          <span class="slide-indicator">
-            ${this.currentSlide + 1} / ${this.slides.length}
-          </span>
-          <button @click=${this.nextSlide} ?disabled=${this.currentSlide === this.slides.length - 1}>
-            ${t('next', 'Next')} →
-          </button>
-        </div>
+        ${viewerToolbar({
+          className: 'controls',
+          navigation: html`
+            ${toolbarButton(t('prev', 'Prev'), () => this.prevSlide(), { disabled: this.currentSlide === 0 })}
+            <span class="slide-indicator">${this.currentSlide + 1} / ${this.slides.length}</span>
+            ${toolbarButton(t('next', 'Next'), () => this.nextSlide(), { disabled: this.currentSlide === this.slides.length - 1 })}
+          `,
+        })}
         
         <div class="slide-container">
           <div class="slide-list">

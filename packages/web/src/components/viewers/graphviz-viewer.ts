@@ -2,6 +2,7 @@ import { html, css } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 import { LocalizedLitElement } from '../localized-element';
 import { t } from '../../common/Localization';
+import { viewerToolbar, previewSourceButtons } from '../viewer-toolbar';
 import type { Engine } from '@hpcc-js/wasm-graphviz';
 
 @customElement('graphviz-viewer')
@@ -12,53 +13,9 @@ export class GraphvizViewer extends LocalizedLitElement {
     }
 
     .toolbar {
-      display: flex;
-      gap: 0.5rem;
-      padding: 0.75rem 1rem;
-      background: var(--surface-alt, #f5f5f5);
-      border-bottom: 1px solid var(--border, #ddd);
       position: sticky;
       top: 0;
       z-index: 10;
-      align-items: center;
-    }
-
-    .toolbar button {
-      display: flex;
-      align-items: center;
-      gap: 0.25rem;
-      padding: 0.375rem 0.75rem;
-      border: 1px solid var(--border, #ddd);
-      background: var(--background, #fff);
-      color: var(--text-primary, #333);
-      border-radius: 4px;
-      font-size: 0.8125rem;
-      cursor: pointer;
-      transition: all 0.2s;
-    }
-
-    .toolbar button:hover {
-      background: var(--surface-hover, #e8e8e8);
-    }
-
-    .toolbar button.active {
-      background: var(--primary, #3b82f6);
-      color: white;
-      border-color: var(--primary, #3b82f6);
-    }
-
-    .toolbar select {
-      padding: 0.375rem 0.75rem;
-      border: 1px solid var(--border, #ddd);
-      border-radius: 4px;
-      font-size: 0.8125rem;
-      background: var(--background, #fff);
-      color: var(--text-primary, #333);
-    }
-
-    .toolbar label {
-      font-size: 0.8125rem;
-      color: var(--text-secondary, #666);
     }
 
     .diagram-container {
@@ -193,14 +150,9 @@ export class GraphvizViewer extends LocalizedLitElement {
 
     return html`
       <div>
-        <div class="toolbar">
-          <button class=${!this.showSource ? 'active' : ''} @click=${() => this.showSource = false}>
-            ${t('preview', 'Preview')}
-          </button>
-          <button class=${this.showSource ? 'active' : ''} @click=${() => this.showSource = true}>
-            ${t('text', 'Text')}
-          </button>
-          <label>Engine:</label>
+        ${viewerToolbar({
+          view: previewSourceButtons(this.showSource, () => this.showSource = false, () => this.showSource = true),
+          tools: html`<label>${t('graphviz-engine', 'Engine')}:
           <select @change=${this.handleEngineChange}>
             <option value="dot" ?selected=${this.engine === 'dot'}>dot</option>
             <option value="neato" ?selected=${this.engine === 'neato'}>neato</option>
@@ -208,8 +160,8 @@ export class GraphvizViewer extends LocalizedLitElement {
             <option value="sfdp" ?selected=${this.engine === 'sfdp'}>sfdp</option>
             <option value="twopi" ?selected=${this.engine === 'twopi'}>twopi</option>
             <option value="circo" ?selected=${this.engine === 'circo'}>circo</option>
-          </select>
-        </div>
+          </select></label>`,
+        })}
         ${this.showSource
           ? html`<div class="source-container">${this.sourceText}</div>`
           : ''}

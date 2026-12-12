@@ -3,6 +3,7 @@ import { customElement, property, state } from 'lit/decorators.js';
 import { LocalizedLitElement } from '../localized-element';
 import { marked } from 'marked';
 import { t } from '../../common/Localization';
+import { viewerToolbar, previewSourceButtons, toolbarButton } from '../viewer-toolbar';
 
 @customElement('markdown-viewer')
 export class MarkdownViewer extends LocalizedLitElement {
@@ -17,39 +18,9 @@ export class MarkdownViewer extends LocalizedLitElement {
     }
 
     .toolbar {
-      display: flex;
-      gap: 0.5rem;
-      padding: 0.75rem 1rem;
-      background: var(--surface-alt, #f5f5f5);
-      border-bottom: 1px solid var(--border, #ddd);
       position: sticky;
       top: 0;
       z-index: 10;
-      align-items: center;
-    }
-
-    .toolbar button {
-      display: flex;
-      align-items: center;
-      gap: 0.25rem;
-      padding: 0.375rem 0.75rem;
-      border: 1px solid var(--border, #ddd);
-      background: var(--background, #fff);
-      color: var(--text-primary, #333);
-      border-radius: 4px;
-      font-size: 0.8125rem;
-      cursor: pointer;
-      transition: all 0.2s;
-    }
-
-    .toolbar button:hover {
-      background: var(--surface-hover, #e8e8e8);
-    }
-
-    .toolbar button.active {
-      background: var(--primary, #3b82f6);
-      color: white;
-      border-color: var(--primary, #3b82f6);
     }
 
     .source-container {
@@ -310,17 +281,10 @@ export class MarkdownViewer extends LocalizedLitElement {
 
     return html`
       <div class="markdown-viewer">
-        <div class="toolbar">
-          <button class=${this.viewMode === 'source' ? 'active' : ''} @click=${() => this.viewMode = 'source'}>
-            ${t('text', 'Text')}
-          </button>
-          <button class=${this.viewMode === 'preview' ? 'active' : ''} @click=${() => this.viewMode = 'preview'}>
-            ${t('preview', 'Preview')}
-          </button>
-          <button @click=${() => this.showPreviewDialog = true}>
-            ${t('preview-window', 'Preview Window')}
-          </button>
-        </div>
+        ${viewerToolbar({
+          view: previewSourceButtons(this.viewMode === 'source', () => this.viewMode = 'preview', () => this.viewMode = 'source'),
+          actions: toolbarButton(t('preview-window', 'Preview Window'), () => this.showPreviewDialog = true),
+        })}
         ${this.viewMode === 'source'
           ? html`<div class="source-container">${this.sourceText}</div>`
           : html`<div class="markdown-container" .innerHTML=${this.htmlContent}></div>`

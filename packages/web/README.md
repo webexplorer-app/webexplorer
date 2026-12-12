@@ -37,6 +37,119 @@ PDF toolbar side groups show inline buttons on wide containers and Tools/Actions
 dropdowns at container widths up to 48rem, retaining the library's keyboard and
 dismissal behavior. Shared control styles must not override menu-toggle display.
 
+### File-viewer toolbars
+
+Use the Lit template components in `src/components/viewer-toolbar.ts`:
+`viewerToolbar`, `toolbarButtonGroup`, and `toolbarButton`. They render native
+elements into the viewer's shadow root, so events, focus, and shared theme styles
+work without another shadow boundary. `previewSourceButtons` keeps Preview/Text
+ordering and pressed states consistent, with an optional label for structured
+source views such as JSON.
+
+Toolbar regions always appear in this order: navigation, view, tools, edit,
+actions, then trailing file information. Empty regions are omitted. Use view for
+display-only toggles (including code prettification), tools for search, filters,
+zoom, or rendering settings, and actions for separate operations such as opening
+a preview window. Navigation buttons surround their page/frame indicator.
+Buttons have accessible names, native disabled states, and `aria-pressed` only
+when they are toggles. Tab retains native focus order; Left/Right and Home/End
+move between enabled toolbar buttons without changing select/input behavior.
+Groups wrap on small screens rather than hiding commands.
+
+The optional `edit` region is reserved for future content-changing controls;
+`actions` can host Save/Export when a viewer actually supports them. Keep edit
+capability, dirty state, undo history, and persistence in the viewer/document
+model, not the toolbar. Viewing source or prettifying code does not enable editing
+or modify the original file. Do not show placeholder edit/save buttons.
+
+All application-owned viewer toolbars use these components. PDF retains its
+library-managed toolbar and responsive menus with the shared control styles;
+native media controls, sheet/detail tabs, document content, and inline actions
+are not toolbars and retain their existing behavior.
+
+Browser tests must wait for the actual toolbar or rendered PDF canvas, not just
+the visible viewer shell. Lazy libraries and PDF WASM initialization can exceed
+the default five-second assertion timeout under parallel load. Allow 15 seconds
+for these readiness milestones; subsequent interaction/layout assertions retain
+the default timeout. Do not use fixed sleeps or skip rendered-content checks.
+
+## NAODOC documents
+
+The `.naodoc` viewer recognizes `application/vnd.nao.document` and the
+`nao-doc/1` JSON representation described in [the format specification](docs/naodoc.md).
+It provides a read-only rich preview and the shared Preview/JSON toolbar.
+The JSON view uses the existing structured tree viewer with expand/collapse and
+search controls; it does not edit or rewrite the file.
+JSON property names are displayed literally, including numeric keys and names
+starting with `@` or `#`; they are not interpreted as XML attributes or content.
+
+The preview supports flowing documents, fixed pages with per-page headers and
+footers, rich text, links, lists, tables with spans, code, quotations, and
+flow/flex/grid/absolute containers. Page dimensions are used as stored, without
+swapping them for landscape orientation. Common text and box styling is applied;
+colors must use `#RRGGBB` or `#RRGGBBAA`. Advanced font features, provenance,
+automatic pagination from `DefaultPage`, and pixel-identical export layout are
+not implemented.
+Placement fields are validated and applied only for their relevant parent layout;
+unrelated grid, flex, and absolute-positioning hints are ignored.
+
+Resource descriptors do not contain their bytes. Images and other media appear
+as labeled placeholders with their captions; the viewer never resolves local
+paths or fetches resource URLs or fonts automatically. Raw payloads are displayed
+as literal text, never executed as HTML. Only absolute HTTP(S) and mailto links
+are enabled, opening with opener/referrer protection.
+
+The reader checks the schema marker and the structures used for preview,
+resource IDs/references, numeric values, and supported union cases. This is not a
+full implementation of the producer's JSON Schema validator. Preview limits are
+10 MB, 200 pages, 64 levels of JSON nesting, and 100,000 JSON values, with bounded
+numeric dimensions/spans. Invalid or unsupported documents show a visible error;
+their JSON remains accessible. Malformed JSON and documents exceeding the JSON
+complexity limits show their source as plain text rather than building a tree.
+Malformed JSON can be repaired only after the user explicitly chooses the existing
+Repair JSON action; the JSON view then displays the repaired data.
+
+```sh
+npm run e2e --workspace packages/web -- e2e/naodoc.spec.ts
+```
+
+## 3D model previews
+
+The 3D viewer opens GLTF/GLB, STL, 3MF, OBJ, FBX, Blender (`.blend`), and
+Wavefront material libraries (`.mtl`). It frames the model automatically; use
+**Fit model** to reset the camera after orbiting, panning, or zooming.
+
+- **OBJ:** geometry opens without a material library. Use **Load materials
+  (.mtl)** in the viewer to select the companion library. Materials match by
+  their `newmtl`/`usemtl` names, so renaming the library does not break matching.
+  **Clear materials** restores the geometry-only preview.
+- **MTL:** opening a library on its own displays material spheres and a
+  labeled color palette; MTL files do not contain model geometry.
+- **FBX:** previews mesh geometry and materials, including binary FBX files.
+  Animation playback is not currently provided.
+- **Blender:** previews saved mesh objects from Blender 2.80 through 3.6,
+  including object transforms and basic material colors. Uncompressed and gzip
+  files are supported. Modifiers, procedural/node shading, animation, and
+  non-mesh objects are not evaluated. Newer Blender layouts and Zstandard
+  compression are not supported; export these files as GLB or OBJ for preview.
+
+Model parsing runs locally. Self-contained resources (including embedded glTF
+buffers and FBX textures) are supported. External texture/buffer URLs are not
+fetched automatically; missing external resources produce a visible error.
+Malformed files and files without renderable geometry also show errors instead
+of a blank successful preview.
+
+Run the model regression tests with:
+
+```sh
+npm run e2e --workspace packages/web -- e2e/three-model.spec.ts
+```
+
+The supplied Blender, FBX, OBJ, and MTL fixtures are exercised with checks for
+rendered triangles and nonblank pixels, desktop/mobile framing, material colors,
+invalid inputs, stale loads, and cleanup. Generated small STL, GLTF/GLB, and 3MF
+models cover existing-format regressions.
+
 ## Embed API
 
 A third-party page can open Web Explorer in an iframe and send it a file with `postMessage`. Set `embed=1` and bind the viewer to the exact parent origin:

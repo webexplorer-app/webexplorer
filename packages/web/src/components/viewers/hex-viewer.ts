@@ -2,6 +2,7 @@ import { html, css } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 import { LocalizedLitElement } from '../localized-element';
 import { t } from '../../common/Localization';
+import { viewerToolbar } from '../viewer-toolbar';
 
 @customElement('hex-viewer')
 export class HexViewer extends LocalizedLitElement {
@@ -17,47 +18,6 @@ export class HexViewer extends LocalizedLitElement {
     .container {
       display: flex;
       flex-direction: column;
-    }
-
-    .toolbar {
-      display: flex;
-      align-items: center;
-      gap: 1rem;
-      padding: 0.5rem 1rem;
-      background: var(--hex-toolbar, #252526);
-      border-bottom: 1px solid var(--hex-border, #3c3c3c);
-      flex-shrink: 0;
-      flex-wrap: wrap;
-    }
-
-    .toolbar label {
-      display: flex;
-      align-items: center;
-      gap: 0.5rem;
-      font-size: 0.8125rem;
-      color: var(--hex-muted, #808080);
-    }
-
-    .toolbar select,
-    .toolbar input {
-      padding: 0.25rem 0.5rem;
-      background: var(--hex-input-bg, #3c3c3c);
-      border: 1px solid var(--hex-border, #3c3c3c);
-      border-radius: 4px;
-      color: var(--hex-text, #d4d4d4);
-      font-size: 0.8125rem;
-      outline: none;
-    }
-
-    .toolbar select:focus,
-    .toolbar input:focus {
-      border-color: var(--primary, #0078d4);
-    }
-
-    .stats {
-      margin-left: auto;
-      font-size: 0.75rem;
-      color: var(--hex-muted, #808080);
     }
 
     .hex-content {
@@ -332,8 +292,8 @@ export class HexViewer extends LocalizedLitElement {
     const fileSizeKB = this.file ? (this.file.size / 1024).toFixed(2) : '0';
     const loadedKB = (totalBytes / 1024).toFixed(2);
 
-    return html`
-      <div class="toolbar">
+    return viewerToolbar({
+      tools: html`
         <label>
           ${t('bytes-per-row', 'Bytes/Row')}:
           <select 
@@ -360,12 +320,12 @@ export class HexViewer extends LocalizedLitElement {
           />
         </label>
         
-        <div class="stats">
+      `,
+      info: html`
           ${t('loaded', 'Loaded')}: ${loadedKB} KB / ${fileSizeKB} KB
           ${this.file && this.file.size > 1024 * 1024 ? html`<span>(${t('truncated', 'truncated')})</span>` : null}
-        </div>
-      </div>
-    `;
+      `,
+    });
   }
 
   render() {

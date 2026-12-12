@@ -2,6 +2,7 @@ import { html, css, nothing } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 import { LocalizedLitElement } from '../localized-element';
 import { t } from '../../common/Localization';
+import { viewerToolbar, toolbarButton } from '../viewer-toolbar';
 import { JsonRepair } from '../../common/json-repair';
 
 interface TreeNode {
@@ -28,37 +29,9 @@ export class TreeViewer extends LocalizedLitElement {
     }
 
     .toolbar {
-      display: flex;
-      gap: 0.5rem;
-      padding: 0.75rem 1rem;
-      background: var(--surface-alt, #f5f5f5);
-      border-bottom: 1px solid var(--border, #ddd);
       position: sticky;
       top: 0;
       z-index: 10;
-    }
-
-    .toolbar button {
-      display: flex;
-      align-items: center;
-      gap: 0.25rem;
-      padding: 0.375rem 0.75rem;
-      border: 1px solid var(--border, #ddd);
-      background: var(--background, #fff);
-      color: var(--text-primary, #333);
-      border-radius: 4px;
-      font-size: 0.8125rem;
-      cursor: pointer;
-      transition: all 0.2s;
-    }
-
-    .toolbar button:hover {
-      background: var(--surface-hover, #e8e8e8);
-    }
-
-    .toolbar button svg {
-      width: 1rem;
-      height: 1rem;
     }
 
     .search-box {
@@ -74,14 +47,6 @@ export class TreeViewer extends LocalizedLitElement {
     .search-box:focus {
       border-color: var(--primary, #3b82f6);
       box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.2);
-    }
-
-    .stats {
-      margin-left: auto;
-      font-size: 0.8125rem;
-      color: var(--text-muted, #666);
-      display: flex;
-      align-items: center;
     }
 
     .node {
@@ -485,11 +450,10 @@ export class TreeViewer extends LocalizedLitElement {
     return '';
   }
 
-  private renderNode(node: TreeNode): unknown {
+  private renderNode(node: TreeNode, isArrayItem = false): unknown {
     const hasChildren = !!(node.children && node.children.length > 0);
     const isExpanded = !!node.expanded;
     const isHighlighted = this.matchesSearch(node);
-    const isArrayItem = node.depth > 0 && /^\d+$/.test(node.key);
 
     return html`
       <div class="node">
@@ -508,9 +472,9 @@ export class TreeViewer extends LocalizedLitElement {
               ? html`<span class="array-index">${node.key}</span>`
               : this.fileType === 'xml' && !node.key.startsWith('@') && !node.key.startsWith('#')
                 ? html`<span class="tag-name">&lt;${node.key}&gt;</span>`
-                : node.key.startsWith('@')
+                : this.fileType === 'xml' && node.key.startsWith('@')
                   ? html`<span class="attr-name">${node.key.slice(1)}</span><span>=</span>`
-                  : node.key.startsWith('#')
+                  : this.fileType === 'xml' && node.key.startsWith('#')
                     ? nothing
                     : html`<span class="key">${node.key}</span>`
           }
@@ -520,7 +484,7 @@ export class TreeViewer extends LocalizedLitElement {
         
         ${hasChildren && isExpanded ? html`
           <div class="children">
-            ${node.children!.map(child => this.renderNode(child))}
+            ${node.children!.map(child => this.renderNode(child, this.fileType === 'json' && node.type === 'array'))}
           </div>
         ` : nothing}
       </div>
@@ -557,19 +521,19 @@ export class TreeViewer extends LocalizedLitElement {
       return html`<span class="bracket">{${!hasChildren ? '}' : ''}</span>`;
     }
 
-    if (node.key === '#comment') {
+    if (this.fileType === 'xml' && node.key === '#comment') {
       return html`<span class="comment">&lt;!-- ${node.value} --&gt;</span>`;
     }
 
-    if (node.key === '#cdata') {
+    if (this.fileType === 'xml' && node.key === '#cdata') {
       return html`<span class="cdata">&lt;![CDATA[${node.value}]]&gt;</span>`;
     }
 
-    if (node.key === '#text') {
+    if (this.fileType === 'xml' && node.key === '#text') {
       return html`<span class="text-content">${node.value}</span>`;
     }
 
-    if (node.key.startsWith('@')) {
+    if (this.fileType === 'xml' && node.key.startsWith('@')) {
       return html`<span class="attr-value">"${node.value}"</span>`;
     }
 
@@ -577,32 +541,25 @@ export class TreeViewer extends LocalizedLitElement {
   }
 
   private renderToolbar() {
-    return html`
-      <div class="toolbar">
-        <button @click=${() => this.expandAll()} title="${t('expand-all', 'Expand All')}">
-          <svg viewBox="0 0 24 24" fill="currentColor">
-            <path d="M12 5.83L15.17 9l1.41-1.41L12 3 7.41 7.59 8.83 9 12 5.83zm0 12.34L8.83 15l-1.41 1.41L12 21l4.59-4.59L15.17 15 12 18.17z"/>
-          </svg>
-          ${t('expand-all', 'Expand All')}
-        </button>
-        <button @click=${() => this.collapseAll()} title="${t('collapse-all', 'Collapse All')}">
-          <svg viewBox="0 0 24 24" fill="currentColor">
-            <path d="M7.41 18.59L8.83 20 12 16.83 15.17 20l1.41-1.41L12 14l-4.59 4.59zm9.18-13.18L15.17 4 12 7.17 8.83 4 7.41 5.41 12 10l4.59-4.59z"/>
-          </svg>
-          ${t('collapse-all', 'Collapse All')}
-        </button>
+    return viewerToolbar({
+      view: html`
+        ${toolbarButton(t('expand-all', 'Expand All'), () => this.expandAll())}
+        ${toolbarButton(t('collapse-all', 'Collapse All'), () => this.collapseAll())}
+      `,
+      tools: html`
         <input 
           type="text" 
           class="search-box"
           placeholder="${t('search', 'Search...')}"
+          aria-label=${t('search', 'Search...')}
           .value=${this.searchQuery}
           @input=${(e: Event) => this.searchQuery = (e.target as HTMLInputElement).value}
         />
-        <div class="stats">
+      `,
+      info: html`
           ${this.nodeCount} ${t('nodes', 'nodes')}
-        </div>
-      </div>
-    `;
+      `,
+    });
   }
 
   render() {
