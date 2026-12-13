@@ -42,21 +42,47 @@ dismissal behavior. Shared control styles must not override menu-toggle display.
 Use the Lit template components in `src/components/viewer-toolbar.ts`:
 `viewerToolbar`, `toolbarButtonGroup`, and `toolbarButton`. They render native
 elements into the viewer's shadow root, so events, focus, and shared theme styles
-work without another shadow boundary. `previewSourceButtons` keeps Preview/Text
-ordering and pressed states consistent, with an optional label for structured
+work without another shadow boundary. `previewSourceSelect` keeps Preview/Text
+dropdowns consistent, with an optional label for structured
 source views such as JSON.
 
-Toolbar regions always appear in this order: navigation, view, tools, edit,
-actions, then trailing file information. Empty regions are omitted. Use view for
+Each document has one shared toolbar. The editor wrapper and nested preview
+components contribute their active controls to it, rather than displaying
+stacked bars. For example, NAODOC's Edit, Preview/JSON selector, tree expand/collapse,
+search and document/node information appear together. Contributions preserve their
+owning component's handlers, input focus and lifecycle; editing hides read controls.
+Nested independent files (such as clipboard attachments) retain their own toolbar,
+and PDF retains its library-managed toolbar.
+
+Toolbar buttons that reveal tools or information should toggle a non-modal side
+panel, with `aria-pressed` reflecting the active tool, like PDF's metadata/search
+panels. Keep the document usable beside the panel. Use `ui-viewer-layout`,
+`ui-viewer-panel`, `ui-viewer-panel-header`, and `ui-viewer-content` for shared
+panel layout and theme tokens. Compact Tools/Actions dropdowns remain menus;
+Preview/source dropdowns remain document mode switches. Reserve dialogs for
+confirmation and modal workflows such as Save As and Print, not ordinary previews.
+Markdown's Preview panel shows beside its source; PDF's annotation, form,
+extraction and stamp controls also occupy a side panel, not a second top bar.
+
+Place contextual tools/edit groups, navigation/view controls and file information
+together on the left, with actions on the right. Do not reserve a middle section
+without a specific need; PDF retains its library-managed center navigation.
+Viewer pages have no outer content padding; toolbars span the available width
+directly below the page header. Keep internal button padding and document-specific
+content spacing, but do not add margins around a toolbar.
+Empty groups are omitted. Use view for
 display-only toggles (including code prettification), tools for search, filters,
 zoom, or rendering settings, and actions for separate operations such as opening
 a preview window. Navigation buttons surround their page/frame indicator.
 Buttons have accessible names, native disabled states, and `aria-pressed` only
 when they are toggles. Tab retains native focus order; Left/Right and Home/End
 move between enabled toolbar buttons without changing select/input behavior.
-Groups wrap on small screens rather than hiding commands.
+At container widths up to 48rem, side groups use Tools/Actions menus while the
+navigation/view controls remain inline on the left. Menus close on Escape, outside
+clicks and button actions;
+Escape restores focus to the toggle. Popup dimensions stay within the container.
 
-The optional `edit` region is reserved for future content-changing controls;
+The optional `edit` region holds content-changing and history controls;
 `actions` can host Save/Export when a viewer actually supports them. Keep edit
 capability, dirty state, undo history, and persistence in the viewer/document
 model, not the toolbar. Viewing source or prettifying code does not enable editing
@@ -72,6 +98,178 @@ the visible viewer shell. Lazy libraries and PDF WASM initialization can exceed
 the default five-second assertion timeout under parallel load. Allow 15 seconds
 for these readiness milestones; subsequent interaction/layout assertions retain
 the default timeout. Do not use fixed sleeps or skip rendered-content checks.
+
+## Source editing
+
+See [the development plan](docs/editing.md) for scope, validation and later phases.
+Eligible viewers expose one **Edit** button in read mode. Editing mode replaces
+it with grouped Undo/Redo and Discard changes on the left, and **Save As** and
+**Exit** actions on the right. There is no Preview button in edit mode.
+**Exit** with unsaved edits offers **Save As**, **Discard changes**, or **Cancel**.
+Saving validates and downloads a copy, then returns to the updated read view;
+discard restores the last downloaded baseline (or original), then returns to read
+mode. Cancel retains the draft/history in edit mode. Validation/export failures
+remain visible in the dialog without losing the draft. Clean Exit returns directly
+to read mode. Saving without exiting stays in edit mode.
+JSON/notebook editing variants use an **Editing mode** dropdown instead of
+multiple mode buttons. Preview/Text (or JSON) read variants use a **View mode**
+dropdown. HTML preview is inline and sandboxed; source-only display controls
+are hidden while previewing.
+Read mode renders an in-memory copy. Save As downloads the draft; the original
+file is unchanged. App navigation and file replacement ask before discarding
+unsaved edits, and browser unload uses the native unsaved-changes prompt.
+
+Editing uses original UTF-8 source, never a prettified, repaired or truncated
+preview. Inputs and drafts are limited to 5 MiB. Uniform line endings and UTF-8
+BOM are preserved; mixed line endings and invalid UTF-8 are refused.
+JSON/XML are syntax-checked and NAODOC additionally uses its existing validator.
+Other languages may still contain errors; preview reports renderer failures.
+Source editing also supports configuration files, subtitles, calendar/contacts,
+logs, diffs, URL shortcuts, clipboard JSON, notebook JSON, UTF-8 RTF/EML/Mbox
+and textual OBJ/MTL/glTF. Notebook editing never executes cells. Raw email and RTF
+editing does not validate MIME structure, charset declarations or rich-text syntax.
+
+## JSON field editing
+
+JSON and JSON-backed source formats (including NAODOC) offer **Edit JSON fields**
+in the **Editing mode** dropdown, sharing the source draft, Undo/Redo, Exit,
+Discard and Save As.
+Select an existing scalar by field number or **JSON Pointer**, choose its type
+(text, number, boolean or null), and press **Apply field**. Unapplied parameters
+do not change the draft. JSON numbers retain literal precision; only the selected
+token changes, preserving all other bytes, unknown fields, resources and provenance.
+
+Scanning is limited to depth 64 and 100,000 values, in addition to the source
+5 MiB limit. Duplicate keys are refused as ambiguous; source mode remains available
+for repairs. Empty objects/arrays have no scalar fields. Exit and Save As still
+validate JSON/NAODOC, so invalid semantic changes cannot be exported. Provenance
+may become stale. No container insertion/deletion or key renaming is provided.
+
+## Cell editing
+
+CSV, SQLite and `.xlsx` expose **Edit** for cell editing through the same toolbar, with
+Undo/Redo, confirmed Discard changes, Exit and Save As. Originals remain
+unchanged, and navigation/unload protection also covers a focused unfinished cell.
+Cell changes commit on leaving the cell; Ctrl/Cmd+S commits the focused cell first.
+Only existing cells are editable; row/column insertion and deletion are not provided.
+
+- CSV patches individual original fields, preserving other bytes, BOM, comments,
+  quoting and line endings (including mixed endings). Only UTF-8 comma-separated
+  CSV is supported. Quotes, commas and multiline edited values are escaped.
+- XLSX retains the complete workbook and updates individual typed cell records,
+  including text, numbers, booleans, empty cells and formulas. Unmodified sheets,
+  formulas, number formats and cells beyond the visible rows are exported.
+  Merged/array-formula cells are read-only. Formulas are **not recalculated**.
+  The editor visibly warns that advanced Office features may not round-trip.
+  Legacy Excel and macro-enabled formats remain read-only.
+- SQLite updates non-key cells using bound values and transactions. Tables without
+  a usable non-null primary key, key cells, BLOBs and generated columns are
+  read-only. Key values must be text or JavaScript-safe integers, not BLOBs.
+  Constraints reject changes without modifying the draft. Save As
+  exports the entire database, including unseen rows, indexes and triggers.
+
+Cell editing is limited to 5 MiB inputs and exports, 200 displayed columns and
+100,000 CSV cells. The grid shows the first 1,000 rows, not a truncated export.
+Undo retains 20 states. Other rich-document/media viewers remain
+read-only pending dedicated writers.
+
+## Byte editing
+
+The hex viewer for binary files exposes **Edit** for byte editing, using the same session,
+toolbar, undo/redo, discard, Exit, navigation protection and Save As.
+Enter exactly two hexadecimal digits (`00-FF`) per byte. Only selected bytes
+change; no text decoding, byte insertion/deletion, or format reconstruction occurs.
+The editor warns that raw changes can invalidate the underlying file format.
+
+The grid displays 16 bytes per row and 256 rows per page. Previous/Next rows and
+**Byte offset** reach the entire original file, including bytes beyond the
+read-only hex preview's 1 MiB limit. Offsets accept decimal or `0x`-prefixed hex;
+jumping aligns the first row and focuses the requested byte. The legacy binary
+component also uses the shared session when explicitly selected.
+
+Inputs are limited to 5 MiB, with no truncation; Save As preserves the original
+length, filename, MIME type and every unmodified byte. Empty files have no writable
+cells. Byte editing loads independently of workbook/database editing libraries.
+
+## Static image editing
+
+PNG and JPEG expose **Edit** with rotate left/right (90 degrees), horizontal
+and vertical flips, explicit Resize/Crop, Undo/Redo, confirmed Discard changes,
+Exit and Save As. Crop coordinates refer to the current transformed
+image. **Resize** and **Crop** toolbar buttons open one side panel at a time,
+beside the image. Close it with the active button, **Close panel**, or Escape.
+Parameter changes take effect only when **Apply** is pressed.
+The shared navigation/unload guard protects applied, unsaved edits.
+
+Export always creates a PNG copy (`photo.jpg` becomes `photo.png`); the original
+File remains untouched. A visible warning explains that metadata, original
+compression and advanced format features are not preserved. JPEG pixels use the
+browser-decoded image; original JPEG encoding is not preserved.
+Animated PNG and multi-picture JPEG are rejected without flattening. GIF, WebP,
+PSD and other raster formats remain read-only; SVG retains source editing.
+
+Inputs and PNG exports are limited to 5 MiB, dimensions to 8192 per side and
+16,777,216 pixels. Invalid crops/sizes and failed exports leave the current draft
+unchanged. Sessions retain 20 undo states and allow up to 40 transforms; reopen a
+downloaded PNG to continue beyond that limit. History stores transform descriptions,
+not full-size image copies, and decoding/export discard stale asynchronous results.
+
+## WebAssembly editing
+
+WebAssembly exposes **Edit** for WAT through the shared source session, including
+Undo/Redo, confirmed Discard, Exit, Save As and navigation protection.
+The editor generates WAT from the original binary, then resolves names, validates
+types and compiles edited WAT back to `.wasm`. Browser validation also checks the
+compiled module before download. Neither preview nor editing executes user modules.
+
+This is a rebuild, not lossless binary patching: a visible warning explains that
+custom/debug sections may change or disappear. Originals remain unchanged; use
+the raw byte editor when byte-level preservation is required. Inputs, generated
+WAT, drafts and compiled downloads are limited to 5 MiB. Unsupported WABT/browser
+features and invalid source report errors without downloading partial results.
+
+## Notebook cell editing
+
+`.ipynb` offers **Edit notebook cells** alongside **Edit source** in the same
+editing session. Select any existing cell by number, including beyond the
+500-cell preview limit, and edit code/Markdown/raw source. Both modes share one
+draft, Undo/Redo, Save As, Discard and navigation protection. Ctrl/Cmd+S saves from
+the cell textbox; Ctrl/Cmd+Z and Shift+Z use the shared source history.
+
+Only the selected JSON source token is replaced. Metadata, attachments, cell IDs,
+outputs, execution counts, unknown fields, original numeric tokens, outer
+formatting, BOM and line endings remain untouched. String sources remain strings;
+array sources remain arrays, with edited text split into lines. Unknown cell
+types are read-only. No cell creation/deletion/reordering or execution is provided.
+Existing outputs/counts may be stale after editing; the UI warns rather than
+silently clearing them.
+
+Structured mode requires valid nbformat 4 JSON and string/string-array sources.
+Duplicate JSON keys are refused as ambiguous. Its scanner supports depth 64 and
+100,000 JSON values; source editing remains available for repair or more complex
+notebooks within the existing 5 MiB source limit.
+
+## WAV audio editing
+
+Uncompressed `.wav` files expose **Edit**, with exact sample-frame trimming,
+Undo/Redo, confirmed Discard, Exit and Save As. Start is inclusive
+and end is exclusive, measured in frames (one sample per channel); the UI displays
+sample rate and channel count. Ranges refer to the current draft. **Apply trim**
+changes the draft; editing range parameters alone is not an unsaved document edit.
+Ctrl/Cmd+S downloads only applied edits.
+
+Little-endian RIFF/WAVE PCM 8/16/24/32-bit and IEEE 32-bit float are supported,
+with 1–8 channels and sample rates up to 192 kHz. Selected interleaved sample
+bytes and format data are preserved without decoding, normalization or re-encoding.
+Export rebuilds RIFF sizes/padding and float `fact` counts, dropping ancillary
+metadata (cue markers, tags, etc.) with a visible warning. Filename is retained,
+output type is `audio/wav`, and the original File is unchanged.
+
+Inputs and exports are limited to 5 MiB. Invalid containers, compressed/extensible
+WAV, duplicate format/data chunks, partial frames and invalid ranges report errors
+without creating history or partial downloads. Empty audio has no applicable trim.
+Undo retains 20 states; Save As establishes a new discard baseline. Other audio
+formats and video remain read-only pending verified writers.
 
 ## NAODOC documents
 

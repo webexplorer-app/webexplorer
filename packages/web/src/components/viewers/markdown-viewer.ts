@@ -3,7 +3,7 @@ import { customElement, property, state } from 'lit/decorators.js';
 import { LocalizedLitElement } from '../localized-element';
 import { marked } from 'marked';
 import { t } from '../../common/Localization';
-import { viewerToolbar, previewSourceButtons, toolbarButton } from '../viewer-toolbar';
+import { viewerToolbar, previewSourceSelect, toolbarButton } from '../viewer-toolbar';
 
 @customElement('markdown-viewer')
 export class MarkdownViewer extends LocalizedLitElement {
@@ -37,67 +37,9 @@ export class MarkdownViewer extends LocalizedLitElement {
       flex: 1;
     }
 
-    .preview-dialog-overlay {
-      position: fixed;
-      inset: 0;
-      background: rgba(0, 0, 0, 0.6);
-      z-index: 1000;
-      display: flex;
-      align-items: center;
-      justify-content: center;
+    .markdown-layout.has-panel { height: 75vh; min-height: min(320px, 75vh); }
+    .ui-viewer-panel .markdown-container {
       padding: 1rem;
-    }
-
-    .preview-dialog {
-      background: white;
-      border-radius: 8px;
-      width: 90vw;
-      height: 85vh;
-      max-width: 900px;
-      display: flex;
-      flex-direction: column;
-      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
-      overflow: hidden;
-    }
-
-    .preview-dialog-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 0.75rem 1rem;
-      background: var(--surface-alt, #f5f5f5);
-      border-bottom: 1px solid var(--border, #ddd);
-      flex-shrink: 0;
-    }
-
-    .preview-dialog-header span {
-      font-size: 0.875rem;
-      font-weight: 500;
-      color: #333;
-    }
-
-    .preview-dialog-close {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      width: 28px;
-      height: 28px;
-      border: none;
-      background: transparent;
-      border-radius: 4px;
-      cursor: pointer;
-      font-size: 1.25rem;
-      color: #666;
-      transition: background 0.15s;
-    }
-
-    .preview-dialog-close:hover {
-      background: var(--surface-hover, #e0e0e0);
-    }
-
-    .preview-dialog .markdown-container {
-      flex: 1;
-      overflow: auto;
       border: none;
       border-radius: 0;
     }
@@ -111,18 +53,6 @@ export class MarkdownViewer extends LocalizedLitElement {
       overflow: auto;
     }
 
-    @media (max-width: 768px) {
-      .preview-dialog {
-        width: 100vw;
-        height: 100vh;
-        max-width: none;
-        border-radius: 0;
-      }
-
-      .preview-dialog-overlay {
-        padding: 0;
-      }
-    }
     
     /* Markdown styling */
     .markdown-container h1 {
@@ -234,10 +164,13 @@ export class MarkdownViewer extends LocalizedLitElement {
   private viewMode: 'source' | 'preview' = 'source';
 
   @state()
-  private showPreviewDialog = false;
+  private showPreviewPanel = false;
+  private previewFocus: HTMLElement | null = null;
 
   updated(changedProperties: Map<string, unknown>) {
     if (changedProperties.has('file') && this.file) {
+      this.showPreviewPanel = false;
+      this.previewFocus = null;
       this.loadMarkdown();
     }
   }
@@ -260,11 +193,19 @@ export class MarkdownViewer extends LocalizedLitElement {
     }
   }
 
-  private closePreviewOnBackdrop(e: Event) {
-    if ((e.target as HTMLElement).classList.contains('preview-dialog-overlay')) {
-      this.showPreviewDialog = false;
+  private togglePreview = (event: MouseEvent) => {
+    const button = event.currentTarget;
+    if (button instanceof HTMLElement) {
+      const toggle = button.closest('.ui-toolbar')?.querySelector<HTMLElement>('.ui-toolbar-tools .ui-toolbar-menu-toggle');
+      this.previewFocus = toggle?.getClientRects().length ? toggle : button;
     }
-  }
+    this.showPreviewPanel = !this.showPreviewPanel;
+  };
+
+  private closePreview = () => {
+    this.showPreviewPanel = false;
+    this.previewFocus?.focus();
+  };
 
   render() {
     if (!this.file) {
@@ -282,28 +223,36 @@ export class MarkdownViewer extends LocalizedLitElement {
     return html`
       <div class="markdown-viewer">
         ${viewerToolbar({
-          view: previewSourceButtons(this.viewMode === 'source', () => this.viewMode = 'preview', () => this.viewMode = 'source'),
-          actions: toolbarButton(t('preview-window', 'Preview Window'), () => this.showPreviewDialog = true),
+          view: previewSourceSelect(this.viewMode === 'source', () => {
+            this.viewMode = 'preview';
+            this.showPreviewPanel = false;
+          }, () => this.viewMode = 'source'),
+          tools: this.viewMode === 'source' ? toolbarButton(t('toolbar-preview-panel', 'Preview panel'), this.togglePreview,
+            { pressed: this.showPreviewPanel }) : nothing,
         })}
-        ${this.viewMode === 'source'
-          ? html`<div class="source-container">${this.sourceText}</div>`
-          : html`<div class="markdown-container" .innerHTML=${this.htmlContent}></div>`
-        }
-      </div>
-      ${this.showPreviewDialog
-        ? html`
-          <div class="preview-dialog-overlay" @click=${this.closePreviewOnBackdrop}>
-            <div class="preview-dialog">
-              <div class="preview-dialog-header">
-                <span>${t('preview', 'Preview')} — ${this.file?.name}</span>
-                <button class="preview-dialog-close" @click=${() => this.showPreviewDialog = false}>×</button>
+        <div class="markdown-layout ui-viewer-layout ${this.showPreviewPanel ? 'has-panel' : ''}">
+          ${this.showPreviewPanel ? html`
+            <aside class="ui-viewer-panel" aria-label=${t('preview', 'Preview')}
+              @keydown=${(event: KeyboardEvent) => {
+                if (event.key !== 'Escape') return;
+                event.preventDefault();
+                event.stopPropagation();
+                this.closePreview();
+              }}>
+              <div class="ui-viewer-panel-header">
+                <span>${t('preview', 'Preview')}</span>
+                <button type="button" aria-label=${t('toolbar-close-panel', 'Close panel')}
+                  @click=${this.closePreview}>X</button>
               </div>
               <div class="markdown-container" .innerHTML=${this.htmlContent}></div>
-            </div>
+            </aside>` : nothing}
+          <div class="ui-viewer-content">
+            ${this.viewMode === 'source'
+              ? html`<div class="source-container">${this.sourceText}</div>`
+              : html`<div class="markdown-container" .innerHTML=${this.htmlContent}></div>`}
           </div>
-        `
-        : nothing
-      }
+        </div>
+      </div>
     `;
   }
 }

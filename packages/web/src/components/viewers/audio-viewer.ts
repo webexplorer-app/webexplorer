@@ -21,10 +21,16 @@ export class AudioViewer extends StyledLitElement {
   @state()
   private audioUrl = '';
 
+  connectedCallback() {
+    super.connectedCallback();
+    if (this.hasUpdated && this.file && !this.audioUrl) this.audioUrl = URL.createObjectURL(this.file);
+  }
+
   updated(changedProperties: Map<string, unknown>) {
     if (changedProperties.has('file') && this.file) {
       if (this.audioUrl) {
         URL.revokeObjectURL(this.audioUrl);
+        this.audioUrl = '';
       }
       this.audioUrl = URL.createObjectURL(this.file);
     }

@@ -2,7 +2,7 @@ import { html, css } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 import { LocalizedLitElement } from '../localized-element';
 import { t } from '../../common/Localization';
-import { viewerToolbar, previewSourceButtons } from '../viewer-toolbar';
+import { viewerToolbar, previewSourceSelect } from '../viewer-toolbar';
 import type { Engine } from '@hpcc-js/wasm-graphviz';
 
 @customElement('graphviz-viewer')
@@ -151,7 +151,7 @@ export class GraphvizViewer extends LocalizedLitElement {
     return html`
       <div>
         ${viewerToolbar({
-          view: previewSourceButtons(this.showSource, () => this.showSource = false, () => this.showSource = true),
+          view: previewSourceSelect(this.showSource, () => this.showSource = false, () => this.showSource = true),
           tools: html`<label>${t('graphviz-engine', 'Engine')}:
           <select @change=${this.handleEngineChange}>
             <option value="dot" ?selected=${this.engine === 'dot'}>dot</option>

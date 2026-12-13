@@ -3,7 +3,7 @@ import { loadTiledMapAsset, type FetchFn } from 'pixi-tiledmap';
 import { css, html } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 import { t } from '../../common/Localization';
-import { viewerToolbar, previewSourceButtons, toolbarButton } from '../viewer-toolbar';
+import { viewerToolbar, previewSourceSelect, toolbarButton } from '../viewer-toolbar';
 import { LocalizedLitElement } from '../localized-element';
 
 const MIN_SCALE = 0.05;
@@ -284,7 +284,7 @@ export class TiledMapViewer extends LocalizedLitElement {
 
     return html`
       ${viewerToolbar({
-        view: previewSourceButtons(this.showSource, () => this.showPreview(), () => this.showSource = true),
+        view: previewSourceSelect(this.showSource, () => this.showPreview(), () => this.showSource = true),
         tools: html`
           ${toolbarButton(t('zoom-in', 'Zoom in'), () => this.zoom(1.25), {
             disabled: this.showSource || this.loading || !!this.error, icon: html`+`,

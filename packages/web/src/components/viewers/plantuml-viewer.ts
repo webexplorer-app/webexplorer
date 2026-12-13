@@ -2,7 +2,7 @@ import { html, css } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 import { LocalizedLitElement } from '../localized-element';
 import { t } from '../../common/Localization';
-import { viewerToolbar, previewSourceButtons } from '../viewer-toolbar';
+import { viewerToolbar, previewSourceSelect } from '../viewer-toolbar';
 
 @customElement('plantuml-viewer')
 export class PlantUmlViewer extends LocalizedLitElement {
@@ -152,7 +152,7 @@ export class PlantUmlViewer extends LocalizedLitElement {
     return html`
       <div>
         ${viewerToolbar({
-          view: previewSourceButtons(this.showSource, () => this.showSource = false, () => this.showSource = true),
+          view: previewSourceSelect(this.showSource, () => this.showSource = false, () => this.showSource = true),
         })}
         ${this.showSource
           ? html`<div class="source-container">${this.sourceText}</div>`

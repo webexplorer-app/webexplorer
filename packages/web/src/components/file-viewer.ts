@@ -90,6 +90,33 @@ export class FileViewer extends StyledLitElement {
   @state()
   private viewerType: string = 'default';
 
+  @state()
+  private previewFile: File | null = null;
+
+  private supportsSourceEditing() {
+    return ['code', 'tree', 'markdown', 'naodoc', 'mermaid', 'graphviz', 'plantuml',
+      'vega', 'geojson', 'drawio', 'excalidraw', 'tiledmap', 'config', 'subtitle',
+      'ical', 'log', 'diff', 'url', 'clipboard', 'notebook', 'mbox', 'rtf', 'wasm'].includes(this.viewerType)
+      || (this.viewerType === 'email' && ['eml', 'mht', 'mhtml'].includes(this.file?.name.split('.').pop()?.toLowerCase() ?? ''))
+      || (this.viewerType === 'three' && ['obj', 'mtl', 'gltf'].includes(this.file?.name.split('.').pop()?.toLowerCase() ?? ''))
+      || (this.viewerType === 'image' && this.file?.name.toLowerCase().endsWith('.svg'));
+  }
+
+  private supportsTableEditing() {
+    return ['csv', 'sqlite', 'hex', 'binary'].includes(this.viewerType)
+      || (this.viewerType === 'excel' && /\.(xlsx|csv)$/i.test(this.file?.name ?? ''));
+  }
+
+  private supportsRasterEditing() {
+    return this.viewerType === 'image' && !this.supportsSourceEditing()
+      && (/\.(png|jpe?g)$/i.test(this.file?.name ?? '') || ['image/png', 'image/jpeg'].includes(this.file?.type ?? ''));
+  }
+
+  private supportsAudioEditing() {
+    return this.viewerType === 'audio' && (/\.wav$/i.test(this.file?.name ?? '')
+      || ['audio/wav', 'audio/x-wav', 'audio/wave'].includes(this.file?.type ?? ''));
+  }
+
   connectedCallback() {
     super.connectedCallback();
     this.addEventListener('viewer-selected', this.handleViewerSelected as EventListener);
@@ -116,7 +143,11 @@ export class FileViewer extends StyledLitElement {
         this.viewerLoaded = true;
       }
     } else {
-      this.viewerLoaded = true;
+      if (this.supportsTableEditing()) void this.loadViewer(() => import('./table-editor'));
+      else if (this.supportsRasterEditing()) void this.loadViewer(() => import('./image-editor'));
+      else if (this.supportsAudioEditing()) void this.loadViewer(() => import('./audio-editor'));
+      else if (this.supportsSourceEditing()) void this.loadViewer(() => import('./source-editor'));
+      else this.viewerLoaded = true;
     }
   };
 
@@ -125,6 +156,7 @@ export class FileViewer extends StyledLitElement {
       // Reset viewer state when file changes
       this.viewerLoaded = false;
       this.viewerType = 'default';
+      this.previewFile = null;
       
       if (this.file) {
         void this.determineViewer();
@@ -197,7 +229,11 @@ export class FileViewer extends StyledLitElement {
           this.viewerLoaded = true;
         }
       } else {
-        this.viewerLoaded = true;
+        if (this.supportsTableEditing()) void this.loadViewer(() => import('./table-editor'));
+        else if (this.supportsRasterEditing()) void this.loadViewer(() => import('./image-editor'));
+        else if (this.supportsAudioEditing()) void this.loadViewer(() => import('./audio-editor'));
+        else if (this.supportsSourceEditing()) void this.loadViewer(() => import('./source-editor'));
+        else this.viewerLoaded = true;
       }
     } else {
       // Check for unsupported video/audio types - use ffmpeg
@@ -214,10 +250,19 @@ export class FileViewer extends StyledLitElement {
   }
 
   private async loadViewer(loader: () => Promise<unknown>) {
+    const file = this.file;
+    const viewerType = this.viewerType;
     try {
       await loader();
+      if (this.file !== file || this.viewerType !== viewerType) return;
+      if (this.supportsSourceEditing()) await import('./source-editor');
+      if (this.supportsTableEditing()) await import('./table-editor');
+      if (this.supportsRasterEditing()) await import('./image-editor');
+      if (this.supportsAudioEditing()) await import('./audio-editor');
+      if (this.file !== file || this.viewerType !== viewerType) return;
       this.viewerLoaded = true;
     } catch (e) {
+      if (this.file !== file || this.viewerType !== viewerType) return;
       console.error('Failed to load viewer:', e);
       this.viewerType = 'default';
       this.viewerLoaded = true;
@@ -261,8 +306,37 @@ export class FileViewer extends StyledLitElement {
       return html`<loading-spinner></loading-spinner>`;
     }
 
-    const file = this.file;
+    if (this.supportsTableEditing()) return html`
+      <table-editor .file=${this.file} .format=${this.viewerType}
+        @source-preview=${(event: CustomEvent<{ file: File }>) => { event.stopPropagation(); this.previewFile = event.detail.file; }}>
+        ${this.renderViewer(this.previewFile ?? this.file)}
+      </table-editor>
+    `;
+    if (this.supportsRasterEditing()) return html`
+      <image-editor .file=${this.file}
+        @source-preview=${(event: CustomEvent<File>) => { event.stopPropagation(); this.previewFile = event.detail; }}>
+        ${this.renderViewer(this.previewFile ?? this.file)}
+      </image-editor>
+    `;
+    if (this.supportsAudioEditing()) return html`
+      <audio-editor .file=${this.file}
+        @source-preview=${(event: CustomEvent<File>) => { event.stopPropagation(); this.previewFile = event.detail; }}>
+        ${this.renderViewer(this.previewFile ?? this.file)}
+      </audio-editor>
+    `;
+    if (this.supportsSourceEditing()) return html`
+      <source-editor .file=${this.file} .format=${this.viewerType}
+        @source-preview=${(event: CustomEvent<File>) => {
+          event.stopPropagation();
+          this.previewFile = event.detail;
+        }}>
+        ${this.renderViewer(this.previewFile ?? this.file)}
+      </source-editor>
+    `;
+    return this.renderViewer(this.file);
+  }
 
+  private renderViewer(file: File) {
     switch (this.viewerType) {
       case 'pdf':
         return html`<pdf-viewer .file=${file}></pdf-viewer>`;
@@ -338,6 +412,8 @@ export class FileViewer extends StyledLitElement {
         return html`<config-viewer .file=${file}></config-viewer>`;
       case 'hex':
         return html`<hex-viewer .file=${file}></hex-viewer>`;
+      case 'binary':
+        return html`<binary-viewer .file=${file}></binary-viewer>`;
       case 'diff':
         return html`<diff-viewer .file=${file}></diff-viewer>`;
       case 'certificate':

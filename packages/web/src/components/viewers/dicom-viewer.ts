@@ -238,7 +238,7 @@ export class DicomViewer extends LocalizedLitElement {
           <div class="canvas-wrap"><canvas aria-label=${t('dicom-image', 'DICOM image')}></canvas></div>
         </section>
         <aside class="sidebar">
-          <h2>${t('dicom-metadata', 'DICOM metadata')}</h2>
+          <h2 class="ui-panel-header">${t('dicom-metadata', 'DICOM metadata')}</h2>
           <dl>${this.metadata.map(item => html`<div class="metadata"><dt>${item.label}</dt><dd>${item.value}</dd></div>`)}</dl>
         </aside>
       </div>

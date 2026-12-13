@@ -12,7 +12,13 @@ const controls = css`:is(
   :host(pdf-search) :is(button, input, select),
   :host(pdf-metadata) button, :host(pdf-attachments) button,
   :host(pdf-signatures) button, :host(pdf-bookmarks) button,
-  :host(pdf-thumbnails) button
+  :host(pdf-thumbnails) button,
+  :host(pdf-editor) :is(button, select, textarea, input:not([type="checkbox"]):not([type="range"])),
+  :host(pdf-downloader) :is(button, a),
+  :host(pdf-printer) button,
+  .ui-viewer-panel-header > button,
+  .ui-dialog :is(button, input, select),
+  .pdf__toolbar__warning :is(button, input, select)
 )`;
 
 export const controlStyles = css`
@@ -30,7 +36,7 @@ export const controlStyles = css`
     transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
   }
 
-  ${controls}:is(button, a):not(.pdf__toolbar__menu__toggle) {
+  ${controls}:is(button, a):not(.pdf__toolbar__menu__toggle):not(.ui-toolbar-menu-toggle) {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -112,12 +118,37 @@ export const toolbarStyles = css`
   }
 
   .ui-toolbar {
+    box-sizing: border-box;
+    width: 100%;
+    margin: 0;
     justify-content: flex-start;
     flex-shrink: 0;
     min-width: 0;
   }
 
-  .ui-toolbar .ui-toolbar-group {
+  .ui-toolbar-container {
+    container: viewer-toolbar / inline-size;
+    flex-shrink: 0;
+    min-width: 0;
+  }
+
+  .ui-toolbar-side,
+  .ui-toolbar-left,
+  .ui-toolbar-menu-items {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--ui-gap, 0.5rem);
+    min-width: 0;
+  }
+
+  .ui-toolbar-side { flex: 0 1 auto; }
+  .ui-toolbar-left { flex: 1 1 0; }
+  .ui-toolbar-actions { margin-inline-start: auto; justify-content: flex-end; }
+  .ui-toolbar-menu-toggle { display: none; }
+
+  .ui-toolbar .ui-toolbar-group,
+  .ui-toolbar .ui-toolbar-contribution {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
@@ -132,7 +163,9 @@ export const toolbarStyles = css`
   }
 
   .ui-toolbar .ui-toolbar-info {
-    margin-inline-start: auto;
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--ui-gap, 0.5rem);
     min-width: 0;
     overflow-wrap: anywhere;
     color: var(--text-secondary, #666);
@@ -158,10 +191,71 @@ export const toolbarStyles = css`
     height: 1.25rem;
     flex-shrink: 0;
   }
+
+  @container viewer-toolbar (max-width: 48rem) {
+    .ui-toolbar { flex-wrap: nowrap !important; position: relative; }
+    .ui-toolbar-side { flex: 0 0 auto; }
+    .ui-toolbar-menu-toggle { display: inline-flex; cursor: pointer; }
+    .ui-toolbar-menu-items {
+      display: none;
+      position: absolute;
+      top: calc(100% + 0.25rem);
+      inset-inline-start: 0;
+      z-index: 20;
+      min-width: max-content;
+      max-width: calc(100cqw - 1rem);
+      max-height: min(70vh, 28rem);
+      overflow: auto;
+      padding: var(--ui-toolbar-padding, 0.5rem 0.75rem);
+      border: 1px solid var(--border, #ddd);
+      border-radius: var(--ui-radius, 6px);
+      background: var(--surface, #f5f5f5);
+      box-shadow: var(--shadow-md, 0 4px 6px rgba(0, 0, 0, 0.1));
+    }
+    .ui-toolbar-actions .ui-toolbar-menu-items { inset-inline-start: auto; inset-inline-end: 0; }
+    .ui-toolbar-open .ui-toolbar-menu-items { display: flex; flex-direction: column; align-items: stretch; }
+    .ui-toolbar-side .ui-toolbar-group,
+    .ui-toolbar-side .ui-toolbar-contribution { flex-direction: column; align-items: stretch; }
+    .ui-toolbar-side .ui-toolbar-group + .ui-toolbar-group {
+      padding-inline-start: 0;
+      border-inline-start: 0;
+      padding-block-start: var(--ui-gap, 0.5rem);
+      border-block-start: 1px solid var(--border, #ddd);
+    }
+  }
 `;
 
 export const panelStyles = css`
-  :is(.sidebar, .pdf-sidebar, .table-list, .slide-list, .ui-panel, div[class$="__panel"]) {
+  .ui-viewer-layout {
+    display: flex;
+    align-items: stretch;
+    min-width: 0;
+    min-height: 0;
+  }
+  .ui-viewer-content { flex: 1 1 0; min-width: 0; min-height: 0; overflow: auto; }
+  .ui-viewer-panel {
+    box-sizing: border-box;
+    width: var(--ui-viewer-panel-width, 240px);
+    max-width: 45%;
+    min-width: 0;
+    flex-shrink: 0;
+    overflow: auto;
+    border-inline-end: 1px solid var(--border, #ddd);
+    background: var(--background-alt, #fafafa);
+    color: var(--text, #333);
+  }
+  .ui-viewer-panel-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--ui-gap, 0.5rem);
+    border-block-end: 1px solid var(--border, #ddd);
+    font-weight: 600;
+  }
+  .ui-viewer-panel-header > button { flex-shrink: 0; padding: 0; width: var(--ui-control-height, 2.25rem); }
+  :is(.sidebar, .pdf-sidebar, .table-list, .slide-list, .ui-panel, div[class$="__panel"],
+    .pdf__metadata__panel, .pdf__attachments__panel, .pdf__signatures__panel,
+    .pdf__bookmarks__panel, .pdf__thumbnails__panel, .pdf__search__panel, .pdf__editor__panel) {
     background: var(--background-alt, #fafafa);
     border-color: var(--border, #ddd);
     color: var(--text, #333);
@@ -172,7 +266,7 @@ export const panelStyles = css`
     border-radius: var(--ui-radius, 6px);
   }
 
-  :is(.sidebar-header, .table-list-header, .data-header, .ui-panel-header, div[class$="__header"]) {
+  :is(.sidebar-header, .table-list-header, .data-header, .ui-panel-header, .ui-viewer-panel-header, div[class$="__header"]) {
     padding: var(--ui-toolbar-padding, 0.5rem 0.75rem);
     background: var(--surface, #f5f5f5);
     border-color: var(--border, #ddd);
@@ -194,6 +288,17 @@ export const panelStyles = css`
 `;
 
 export const dialogStyles = css`
+  dialog.ui-dialog {
+    max-width: min(30rem, calc(100vw - 2rem));
+    max-height: calc(100vh - 2rem);
+    box-sizing: border-box;
+    padding: 1rem;
+    overflow: auto;
+    font: inherit;
+  }
+  dialog.ui-dialog::backdrop { background: var(--ui-overlay, rgba(0, 0, 0, 0.6)); }
+  .ui-dialog-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: var(--ui-gap, 0.5rem); }
+  .ui-dialog [role="alert"] { color: var(--error, #dc2626); overflow-wrap: anywhere; }
   :is(.overlay, .preview-dialog-overlay, .ui-dialog-overlay) {
     background: var(--ui-overlay, rgba(0, 0, 0, 0.6));
   }

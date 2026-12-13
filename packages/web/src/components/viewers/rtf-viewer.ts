@@ -3,7 +3,7 @@ import { customElement, property, state } from 'lit/decorators.js';
 import { LocalizedLitElement } from '../localized-element';
 import { EMFJS, RTFJS, WMFJS } from 'rtf.js';
 import { t } from '../../common/Localization';
-import { viewerToolbar, previewSourceButtons } from '../viewer-toolbar';
+import { viewerToolbar, previewSourceSelect } from '../viewer-toolbar';
 
 // Disable logging for rtf.js libraries
 RTFJS.loggingEnabled(false);
@@ -153,7 +153,7 @@ export class RtfViewer extends LocalizedLitElement {
     return html`
       <div class="rtf-viewer">
         ${viewerToolbar({
-          view: previewSourceButtons(this.showSource, () => this.showSource = false, () => this.showSource = true),
+          view: previewSourceSelect(this.showSource, () => this.showSource = false, () => this.showSource = true),
         })}
         ${this.showSource
           ? html`<div class="source-container">${this.sourceText}</div>`

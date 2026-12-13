@@ -7,6 +7,7 @@ import {
   initLocalization, 
   type Locale, 
   locales, 
+  t,
 } from '../common/Localization';
 import {
   EMBED_PROTOCOL,
@@ -122,7 +123,15 @@ export class AppRoot extends StyledLitElement {
   }
 
   private handlePopState() {
+    if (window.location.pathname !== '/viewer' && !this.confirmLeaveEditing()) {
+      window.history.pushState({}, '', `/viewer${this.embedMode ? window.location.search : ''}`);
+      return;
+    }
     this.updateRouteFromPath();
+  }
+
+  private confirmLeaveEditing() {
+    return document.dispatchEvent(new Event('editing-leave-request', { cancelable: true }));
   }
 
   private handleThemeChanged(e: Event) {
@@ -186,7 +195,9 @@ export class AppRoot extends StyledLitElement {
         return;
       }
       const { requestId, file } = parseEmbedOpenFileRequest(event.data);
-      this.openFile(file);
+      if (!this.openFile(file)) {
+        throw new EmbedRequestError('invalid-request', t('editing-replacement-cancelled', 'File replacement cancelled because changes were not discarded.'));
+      }
       this.postEmbedMessage({
         type: 'open-file-result',
         requestId,
@@ -217,12 +228,15 @@ export class AppRoot extends StyledLitElement {
   }
 
   private openFile(file: File) {
+    if (this.selectedFile && !this.confirmLeaveEditing()) return false;
     this.selectedFile = file;
     this.navigate('viewer');
     window.scrollTo(0, 0);
+    return true;
   }
 
   private handleBackToHome() {
+    if (!this.confirmLeaveEditing()) return;
     this.selectedFile = null;
     this.navigate('home');
     window.scrollTo(0, 0);

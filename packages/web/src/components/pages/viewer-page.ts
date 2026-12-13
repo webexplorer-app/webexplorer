@@ -126,7 +126,7 @@ export class ViewerPage extends LocalizedLitElement {
             </a>
           </page-toolbar>
         </page-header>
-        <page-content ?fill-viewport=${this.fillViewport}>
+        <page-content flush ?fill-viewport=${this.fillViewport}>
           <file-viewer .file=${this.file} .darkMode=${this.darkMode}
             @viewer-layout-change=${this.handleViewerLayoutChange}></file-viewer>
         </page-content>

@@ -1,6 +1,8 @@
 import { test, expect, Page } from '@playwright/test';
+import { expectFlushToolbar, fileToolbar, openToolbarMenu } from './editing-helpers';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { readFile } from 'node:fs/promises';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -50,7 +52,7 @@ test.describe('Unified component styling', () => {
     ['toolbar.excalidraw', 'excalidraw-viewer', '{"type":"excalidraw","elements":[]}'],
     ['toolbar.puml', 'plantuml-viewer', '@startuml\nAlice -> Bob: Toolbar test\n@enduml'],
   ]) {
-    test(`${tag} shares preview/source ordering, toggle semantics, and narrow layout`, async ({ page }) => {
+    test(`${tag} shares preview/source mode selection and narrow layout`, async ({ page }) => {
       await page.setViewportSize({ width: 375, height: 812 });
       if (tag === 'plantuml-viewer') {
         await page.route('https://www.plantuml.com/**', route => route.fulfill({
@@ -69,27 +71,27 @@ test.describe('Unified component styling', () => {
         await openFile(page, file);
       }
       await expectViewerLoaded(page, tag);
-      const toolbar = page.locator(tag).getByRole('toolbar', { name: 'File viewer', exact: true });
+      const toolbar = fileToolbar(page);
       await expect(toolbar).toBeVisible({ timeout: 15000 });
+      await expectFlushToolbar(page, toolbar);
       const view = toolbar.getByRole('group', { name: 'View', exact: true });
-      const preview = view.getByRole('button', { name: 'Preview', exact: true });
-      const source = view.getByRole('button', { name: 'Text', exact: true });
-      await expect(view.getByRole('button').first()).toHaveAccessibleName('Preview');
-      await source.click();
-      await expect(source).toHaveAttribute('aria-pressed', 'true');
-      await expect(preview).toHaveAttribute('aria-pressed', 'false');
+      const mode = view.getByRole('combobox', { name: 'View mode', exact: true });
+      await expect(mode).toBeVisible({ timeout: 15000 });
+      await expect(mode).toHaveValue(tag === 'markdown-viewer' ? 'source' : 'preview');
+      await expect(mode.locator('option')).toHaveText(['Preview', 'Text']);
+      await expect(view.getByRole('button', { name: /^(Preview|Text)$/ })).toHaveCount(0);
+      await mode.selectOption('source');
+      await expect(mode).toHaveValue('source');
       await expect(page.locator(`${tag} .source-container, ${tag} .source`)).toBeVisible();
       if (tag === 'tiledmap-viewer') {
+        await openToolbarMenu(toolbar, 'Tools');
         await expect(toolbar.getByRole('button', { name: 'Zoom in', exact: true })).toBeDisabled();
       }
-      await source.press('Home');
-      await expect(preview).toBeFocused();
-      await preview.press('ArrowRight');
-      await expect(source).toBeFocused();
-      await preview.click();
-      await expect(preview).toHaveAttribute('aria-pressed', 'true');
-      await expect(source).toHaveAttribute('aria-pressed', 'false');
-      for (const button of await toolbar.getByRole('button').all()) {
+      await mode.focus();
+      await mode.press('Home');
+      await expect(mode).toBeFocused();
+      await expect(mode).toHaveValue('preview');
+      for (const button of await toolbar.locator('button:visible, select:visible').all()) {
         const bounds = await button.boundingBox();
         expect(bounds).not.toBeNull();
         expect(bounds!.x).toBeGreaterThanOrEqual(0);
@@ -101,7 +103,7 @@ test.describe('Unified component styling', () => {
   test('toolbar groups preserve filtering and native input keys', async ({ page }) => {
     await page.goto('/');
     await openFile(page, 'test.log');
-    const toolbar = page.locator('log-viewer').getByRole('toolbar');
+    const toolbar = fileToolbar(page);
     const tools = toolbar.getByRole('group', { name: 'Tools', exact: true });
     const error = tools.getByRole('button', { name: 'ERROR (1)', exact: true });
     await expect(error).toHaveAttribute('aria-pressed', 'true');
@@ -121,7 +123,7 @@ test.describe('Unified component styling', () => {
     await page.goto('/');
     await openFile(page, 'test.json');
     const tree = page.locator('tree-viewer');
-    const toolbar = tree.getByRole('toolbar');
+    const toolbar = fileToolbar(page);
     await expect(toolbar.getByRole('group', { name: 'View', exact: true })).toBeVisible();
     await expect(toolbar.getByRole('group', { name: 'Tools', exact: true })).toBeVisible();
     await toolbar.getByRole('button', { name: 'Collapse All' }).click();
@@ -134,13 +136,13 @@ test.describe('Unified component styling', () => {
 
     await page.goto('/');
     await openFile(page, 'test.dot');
-    const graph = page.locator('graphviz-viewer').getByRole('toolbar');
+    const graph = fileToolbar(page);
     const engine = graph.getByRole('combobox', { name: 'Engine:' });
     await engine.selectOption('neato');
     await expect(engine).toHaveValue('neato');
     await engine.press('Home');
     await expect(engine).toHaveValue('dot');
-    await expect(graph.getByRole('button', { name: 'Preview', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(graph.getByRole('combobox', { name: 'View mode', exact: true })).toHaveValue('preview');
   });
 
   test('code display controls remain read-only and reversible', async ({ page }) => {
@@ -151,8 +153,9 @@ test.describe('Unified component styling', () => {
       buffer: Buffer.from('const value={answer:42};'),
     });
     const viewer = page.locator('code-viewer');
-    await expect(viewer.getByRole('toolbar', { name: 'File viewer', exact: true })).toBeVisible({ timeout: 15000 });
-    const view = viewer.getByRole('group', { name: 'View', exact: true });
+    const toolbar = fileToolbar(page);
+    await expect(toolbar.getByRole('button', { name: 'Prettify', exact: true })).toBeVisible({ timeout: 15000 });
+    const view = toolbar.getByRole('group', { name: 'Tools', exact: true });
     const wrap = view.getByRole('button', { name: 'Word Wrap', exact: true });
     const prettify = view.getByRole('button', { name: 'Prettify', exact: true });
     await expect(prettify).toHaveAttribute('aria-pressed', 'true');
@@ -186,8 +189,7 @@ test.describe('Unified component styling', () => {
             navigation: toolbarButton('Previous', () => {}, { disabled: true }),
             view: toolbarButton('Preview', () => {}),
             tools: toolbarButton('Reset', () => {}, { disabled: true }),
-            edit: toolbarButton('Edit', () => { this.dataset.activated = 'true'; }),
-            actions: toolbarButton('Save', () => {}, { disabled: true }),
+            actions: toolbarButton('Edit', () => { this.dataset.activated = 'true'; }),
           });
         }
       });
@@ -198,7 +200,7 @@ test.describe('Unified component styling', () => {
     });
     const toolbar = page.locator('toolbar-test').getByRole('toolbar');
     const preview = toolbar.getByRole('button', { name: 'Preview', exact: true });
-    const edit = toolbar.getByRole('group', { name: 'Edit', exact: true }).getByRole('button');
+    const edit = toolbar.getByRole('group', { name: 'Actions', exact: true }).getByRole('button', { name: 'Edit', exact: true });
     await preview.focus();
     await preview.press('ArrowRight');
     await expect(edit).toBeFocused();
@@ -226,21 +228,20 @@ test.describe('Unified component styling', () => {
         await page.goto('/');
         await openFile(page, file);
         await expectViewerLoaded(page, tag);
-        const toolbar = page.locator(tag).locator(toolbarSelector);
-        const button = toolbar.locator('button:not(.pdf__toolbar__menu__toggle)').first();
+        const toolbar = page.locator('file-viewer').first().locator(toolbarSelector);
+        const button = toolbar.locator('button:not(.pdf__toolbar__menu__toggle):not(.ui-toolbar-menu-toggle):visible, select:visible').first();
         await expect(button).toBeVisible();
         await expect(button).toHaveCSS('min-height', '36px');
         await expect(button).toHaveCSS('border-radius', '6px');
         if (tag === 'image-viewer') {
-          await expect(button).toHaveCSS('background-color', dark ? 'rgb(77, 166, 255)' : 'rgb(0, 102, 204)');
-          await toolbar.locator('button').nth(1).click();
+          await toolbar.getByRole('combobox', { name: 'View mode', exact: true }).selectOption('source');
           await expect(page.locator('image-viewer .source-container')).toHaveCSS(
             'background-color', dark ? 'rgb(26, 26, 26)' : 'rgb(250, 250, 250)',
           );
         }
         appearances.push(await toolbar.evaluate(element => {
           const style = getComputedStyle(element);
-          const buttonStyle = getComputedStyle(element.querySelector('button:not(.pdf__toolbar__menu__toggle)')!);
+          const buttonStyle = getComputedStyle(element.querySelector('button:not(.pdf__toolbar__menu__toggle), select')!);
           return {
             background: style.backgroundColor,
             color: style.color,
@@ -294,7 +295,7 @@ test.describe('Unified component styling', () => {
     await page.goto('/');
     await openFile(page, 'test.js');
     await expectViewerLoaded(page, 'code-viewer');
-    const buttons = page.locator('code-viewer .toolbar button');
+    const buttons = fileToolbar(page).getByRole('button');
     const button = buttons.first();
     await button.focus();
     await page.keyboard.press('Tab');
@@ -316,32 +317,70 @@ test.describe('Unified component styling', () => {
     await page.goto('/');
     await openFile(page, 'test.epub');
     await expectViewerLoaded(page, 'epub-viewer');
+    await expectFlushToolbar(page);
     const previous = page.locator('epub-viewer .epub-controls button').first();
     await expect(previous).toBeDisabled();
     await expect(previous).toHaveCSS('opacity', '0.5');
     await expect(previous).toHaveCSS('min-height', '36px');
   });
 
-  test('preview dialogs share the theme without restyling document controls', async ({ page }) => {
-    await page.emulateMedia({ colorScheme: 'dark' });
-    await page.goto('/');
-    await page.locator('file-picker input[type="file"]').setInputFiles({
-      name: 'style.md',
-      mimeType: 'text/markdown',
-      buffer: Buffer.from('# Example\n\n<button>Document button</button>\n'),
+  for (const dark of [false, true]) {
+    test(`Markdown preview uses a non-modal side panel in ${dark ? 'dark' : 'light'} mode`, async ({ page }) => {
+      await page.emulateMedia({ colorScheme: dark ? 'dark' : 'light' });
+      await page.goto('/');
+      await page.locator('file-picker input[type="file"]').setInputFiles({
+        name: 'style.md',
+        mimeType: 'text/markdown',
+        buffer: Buffer.from('# Example\n\n<button>Document button</button>\n'),
+      });
+      await expectViewerLoaded(page, 'markdown-viewer');
+      const toolbar = fileToolbar(page);
+      const toggle = toolbar.getByRole('button', { name: 'Preview panel', exact: true });
+      const panel = page.locator('markdown-viewer').getByRole('complementary', { name: 'Preview', exact: true });
+      for (const width of [1280, 375]) {
+        await page.setViewportSize({ width, height: 812 });
+        await openToolbarMenu(toolbar, 'Tools');
+        await toggle.click();
+        await expect(panel).toBeVisible();
+        await openToolbarMenu(toolbar, 'Tools');
+        await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+        if (width === 375) await page.keyboard.press('Escape');
+        await expect(panel).toHaveCSS('background-color', dark ? 'rgb(26, 26, 26)' : 'rgb(250, 250, 250)');
+        await expect(panel.locator('.ui-viewer-panel-header')).toHaveCSS('background-color', dark ? 'rgb(30, 30, 30)' : 'rgb(245, 245, 245)');
+        await expect(panel.locator('.markdown-container button')).toHaveCSS('min-height', '0px');
+        await expect(panel.locator('.markdown-container button')).toHaveText('Document button');
+        await expect(page.locator('markdown-viewer .source-container')).toBeVisible();
+        const paneBounds = await panel.boundingBox();
+        const sourceBounds = await page.locator('markdown-viewer .ui-viewer-content').boundingBox();
+        expect(paneBounds!.x + paneBounds!.width).toBeLessThanOrEqual(sourceBounds!.x);
+        expect(sourceBounds!.width).toBeGreaterThan(0);
+        expect(sourceBounds!.x + sourceBounds!.width).toBeLessThanOrEqual(width);
+        await expect(page.getByRole('dialog')).toHaveCount(0);
+        await expect(page.locator('file-viewer').first().getByRole('toolbar')).toHaveCount(1);
+        await panel.getByRole('button', { name: 'Close panel', exact: true }).click();
+        await expect(panel).toHaveCount(0);
+        await expect(width === 375 ? toolbar.getByRole('button', { name: 'Tools', exact: true }) : toggle).toBeFocused();
+        await openToolbarMenu(toolbar, 'Tools');
+        await toggle.click();
+        await openToolbarMenu(toolbar, 'Tools');
+        await toggle.click();
+        await expect(panel).toHaveCount(0);
+        await openToolbarMenu(toolbar, 'Tools');
+        await toggle.click();
+        await panel.getByRole('button', { name: 'Close panel', exact: true }).focus();
+        await page.keyboard.press('Escape');
+        await expect(panel).toHaveCount(0);
+        await openToolbarMenu(toolbar, 'Tools');
+        await toggle.click();
+        const modes = toolbar.getByRole('combobox', { name: 'View mode', exact: true });
+        await modes.selectOption('preview');
+        await expect(panel).toHaveCount(0);
+        await expect(toggle).toHaveCount(0);
+        await expect(page.locator('markdown-viewer .ui-viewer-content')).toContainText('Example');
+        await modes.selectOption('source');
+      }
     });
-    await expectViewerLoaded(page, 'markdown-viewer');
-    await page.locator('markdown-viewer .toolbar button').last().click();
-    const dialog = page.locator('markdown-viewer .preview-dialog');
-    await expect(dialog).toBeVisible();
-    await expect(dialog).toHaveCSS('background-color', 'rgb(18, 18, 18)');
-    await expect(dialog.locator('.preview-dialog-header')).toHaveCSS('background-color', 'rgb(30, 30, 30)');
-    await expect(dialog.locator('.preview-dialog-header span')).toHaveCSS('color', 'rgb(224, 224, 224)');
-    await expect(dialog.locator('.markdown-container button')).toHaveCSS('min-height', '0px');
-    await expect(dialog.locator('.markdown-container button')).toHaveText('Document button');
-    await dialog.locator('.preview-dialog-close').click();
-    await expect(dialog).not.toBeVisible();
-  });
+  }
 });
 
 test.describe('File Opening - Documents', () => {
@@ -356,6 +395,128 @@ test.describe('File Opening - Documents', () => {
   });
 
   for (const dark of [false, true]) {
+    test(`PDF read/edit actions and editing panels follow the native pattern in ${dark ? 'dark' : 'light'} mode`, async ({ page }) => {
+      await page.emulateMedia({ colorScheme: dark ? 'dark' : 'light' });
+      await page.reload();
+      await openFile(page, 'test.pdf');
+      const toolbar = page.locator('pdf-viewer pdf-toolbar');
+      await expect(page.locator('pdf-viewer pdf-pages canvas').first()).toBeVisible({ timeout: 15000 });
+      const panel = page.locator('pdf-viewer pdf-editor .pdf__editor__panel');
+      await expect(panel).toBeHidden();
+      for (const width of [1280, 375]) {
+        await page.setViewportSize({ width, height: 812 });
+        await expect(toolbar.locator('.pdf__toolbar__item__group--center').getByRole('combobox')).toBeVisible();
+        await expectFlushToolbar(page, toolbar);
+        const actions = toolbar.getByRole('button', { name: 'Actions', exact: true });
+        const tools = toolbar.getByRole('button', { name: 'Tools', exact: true });
+        await openToolbarMenu(toolbar, 'Actions');
+        await toolbar.getByRole('button', { name: 'Edit', exact: true }).click();
+        await openToolbarMenu(toolbar, 'Actions');
+        await expect(toolbar.getByRole('button', { name: 'Commit', exact: true })).toBeVisible();
+        await expect(toolbar.getByRole('button', { name: 'Exit', exact: true })).toBeVisible();
+        await expect(toolbar.getByRole('button', { name: 'Save As', exact: true })).toHaveCount(0);
+        await expect(toolbar.getByRole('button', { name: 'Preview', exact: true })).toHaveCount(0);
+        await expect(panel).toBeVisible();
+        const main = page.locator('pdf-viewer .pdf-main');
+        const editorBounds = await page.locator('pdf-viewer pdf-editor').boundingBox();
+        const mainBounds = await main.boundingBox();
+        expect(editorBounds!.x + editorBounds!.width).toBeLessThanOrEqual(mainBounds!.x);
+        expect(mainBounds!.width).toBeGreaterThan(0);
+        await expect(page.locator('pdf-viewer .pdf-sidebar')).toBeHidden();
+        await openToolbarMenu(toolbar, 'Tools');
+        await toolbar.getByRole('button', { name: 'Annotation', exact: true }).click();
+        await expect(panel.getByRole('button', { name: 'Pencil', exact: true })).toBeVisible();
+        await expect(panel.getByRole('button', { name: 'Pencil', exact: true })).toHaveCSS('min-height', '36px');
+        await openToolbarMenu(toolbar, 'Tools');
+        await toolbar.getByRole('button', { name: 'Fill Form', exact: true }).click();
+        await expect(panel.getByRole('heading', { name: 'Fill Form', exact: true })).toBeVisible();
+        for (const [button, heading] of [['Extract', 'Extract'], ['Add Stamp', 'Stamps']]) {
+          await openToolbarMenu(toolbar, 'Tools');
+          await toolbar.getByRole('button', { name: button, exact: true }).click();
+          await expect(panel.getByRole('heading', { name: heading, exact: true })).toBeVisible();
+          await openToolbarMenu(toolbar, 'Tools');
+          await expect(toolbar.getByRole('button', { name: button, exact: true })).toHaveAttribute('aria-pressed', 'true');
+          await expect(main).toBeVisible();
+        }
+        await openToolbarMenu(toolbar, 'Actions');
+        await toolbar.getByRole('button', { name: 'Exit', exact: true }).click();
+        await expect(panel).toBeHidden();
+        await openToolbarMenu(toolbar, 'Actions');
+        await expect(toolbar.getByRole('button', { name: 'Edit', exact: true })).toBeVisible();
+        await expect(toolbar.getByRole('button', { name: 'Save As', exact: true })).toBeVisible();
+        await expect(toolbar.getByRole('button', { name: 'Print', exact: true })).toBeVisible();
+        await expect(toolbar.getByRole('button', { name: 'Exit', exact: true })).toHaveCount(0);
+        if (width === 375) {
+          await page.keyboard.press('Escape');
+          await expect(actions).toBeFocused();
+          await expect(tools).toBeVisible();
+        }
+      }
+      await openToolbarMenu(toolbar, 'Actions');
+      await toolbar.getByRole('button', { name: 'Edit', exact: true }).click();
+      await openToolbarMenu(toolbar, 'Tools');
+      await toolbar.getByRole('button', { name: 'Annotation', exact: true }).click();
+      await panel.getByRole('button', { name: 'Pencil', exact: true }).click();
+      const canvas = await page.locator('pdf-viewer pdf-pages canvas').first().boundingBox();
+      const x = canvas!.x + canvas!.width / 4;
+      const y = canvas!.y + canvas!.height / 4;
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x + 40, y + 30, { steps: 5 });
+      await page.mouse.up();
+      await expect(panel.getByRole('button', { name: 'Undo', exact: true })).toBeEnabled();
+      expect(await page.locator('pdf-viewer .pdf-main').evaluate(element => {
+        const event = new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, composed: true, cancelable: true });
+        element.dispatchEvent(event);
+        return event.defaultPrevented;
+      })).toBe(true);
+      await expect(panel.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled();
+      await expect(panel.getByRole('button', { name: 'Redo', exact: true })).toBeEnabled();
+      await page.locator('pdf-viewer .pdf-main').evaluate(element => element.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'y', ctrlKey: true, bubbles: true, composed: true, cancelable: true }),
+      ));
+      await expect(panel.getByRole('button', { name: 'Undo', exact: true })).toBeEnabled();
+      await openToolbarMenu(toolbar, 'Actions');
+      await toolbar.getByRole('button', { name: 'Exit', exact: true }).click();
+      const warning = toolbar.getByRole('dialog');
+      await expect(warning).toBeVisible();
+      await expect(warning.locator('.pdf__toolbar__warning__content')).toHaveCSS('background-color', dark ? 'rgb(18, 18, 18)' : 'rgb(255, 255, 255)');
+      await warning.getByRole('button', { name: 'Cancel', exact: true }).click();
+      await expect(warning).toBeHidden();
+      await expect(toolbar.getByRole('button', { name: 'Actions', exact: true })).toBeFocused();
+      await openToolbarMenu(toolbar, 'Actions');
+      await toolbar.getByRole('button', { name: 'Exit', exact: true }).click();
+      await warning.getByRole('button', { name: 'Discard', exact: true }).click();
+      await expect(warning).toBeHidden();
+      await expect(panel).toBeHidden();
+      await openToolbarMenu(toolbar, 'Actions');
+      await toolbar.getByRole('button', { name: 'Edit', exact: true }).click();
+      await openToolbarMenu(toolbar, 'Tools');
+      await toolbar.getByRole('button', { name: 'Annotation', exact: true }).click();
+      await panel.getByRole('button', { name: 'Pencil', exact: true }).click();
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x + 40, y + 30, { steps: 5 });
+      await page.mouse.up();
+      await openToolbarMenu(toolbar, 'Actions');
+      await toolbar.getByRole('button', { name: 'Commit', exact: true }).click();
+      await expect(panel).toBeHidden({ timeout: 15000 });
+      await openToolbarMenu(toolbar, 'Actions');
+      const download = page.waitForEvent('download');
+      await toolbar.getByRole('button', { name: 'Save As', exact: true }).click();
+      await expect(page.locator('pdf-viewer pdf-downloader .pdf__downloader__content')).toHaveCSS(
+        'background-color', dark ? 'rgb(18, 18, 18)' : 'rgb(255, 255, 255)',
+      );
+      await page.locator('pdf-viewer pdf-downloader').getByRole('link', { name: 'Download', exact: true }).click();
+      const bytes = await readFile((await (await download).path())!);
+      expect(bytes.subarray(0, 4).toString()).toBe('%PDF');
+      const original = await readFile(path.join(fixturesDir, 'test.pdf'));
+      expect(bytes).not.toEqual(original);
+      expect(await page.locator('pdf-viewer').evaluate(async element => Array.from(new Uint8Array(
+        await (element as HTMLElement & { file: File }).file.arrayBuffer(),
+      )))).toEqual(Array.from(original));
+    });
+
     test(`PDF toolbar side groups switch between buttons and menus in ${dark ? 'dark' : 'light'} mode`, async ({ page }) => {
       await page.emulateMedia({ colorScheme: dark ? 'dark' : 'light' });
       await page.reload();
@@ -462,12 +623,31 @@ test.describe('File Opening - Documents', () => {
     await bookmarks.click();
     await expect(sidebar).toBeHidden();
     expect((await main.boundingBox())!.width).toBe(fullWidth);
+    for (const [button, tag] of [
+      ['Metadata', 'pdf-metadata'], ['Attachments', 'pdf-attachments'],
+      ['Signatures', 'pdf-signatures'], ['Search', 'pdf-search'],
+    ]) {
+      const toggle = toolbar.getByRole('button', { name: button, exact: true });
+      await toggle.click();
+      await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+      await expect(sidebar).toBeVisible();
+      await expect(sidebar.locator(`${tag} div[class*="__panel"]`)).toBeVisible();
+      await expect(sidebar.locator(`${tag} div[class*="__panel"]`)).toHaveCSS('background-color', 'rgb(250, 250, 250)');
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+      await expect(viewer.locator('pdf-downloader .pdf__downloader__dialog')).toBeHidden();
+      await expect(viewer.locator('pdf-printer .pdf__printer__dialog')).toBeHidden();
+      await toggle.click();
+      await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+      await expect(sidebar).toBeHidden();
+      expect((await main.boundingBox())!.width).toBe(fullWidth);
+    }
 
     await page.getByRole('button', { name: 'Back', exact: true }).click();
     await openFile(page, 'test.js');
     await expectViewerLoaded(page, 'code-viewer');
     await expect(page.locator('file-viewer')).not.toHaveAttribute('fill-viewport');
-    await expect(page.locator('page-content .page-content')).not.toHaveCSS('padding-top', '0px');
+    await expect(page.locator('page-content .page-content')).toHaveCSS('padding-top', '0px');
+    await expectFlushToolbar(page);
   });
 
   test('opens DOCX file', async ({ page }) => {
@@ -610,7 +790,7 @@ test.describe('File Opening - Code', () => {
       buffer: Buffer.from('<root owner="Writer"><!--Literal comment--><item><![CDATA[<raw>]]>Plain text</item></root>'),
     });
     const tree = page.locator('tree-viewer');
-    await tree.getByRole('button', { name: 'Expand All', exact: true }).click();
+    await fileToolbar(page).getByRole('button', { name: 'Expand All', exact: true }).click();
     await expect(tree.locator('.tag-name')).toHaveText(['<root>', '<item>']);
     await expect(tree.locator('.attr-name')).toHaveText('owner');
     await expect(tree.locator('.attr-value')).toHaveText('"Writer"');
@@ -657,7 +837,7 @@ test.describe('JSON repair', () => {
       await expect(viewer.getByRole('status')).toContainText('Showing repaired JSON');
       await expect(repair).toHaveCount(0);
       await expect(viewer.locator('.error')).toHaveCount(0);
-      await expect(viewer).toContainText(fixture.expected);
+      await expect(page.locator('file-viewer').first()).toContainText(fixture.expected);
       expect(await viewer.evaluate(async element => {
         return (element as HTMLElement & { file: File }).file.text();
       })).toBe(fixture.content);

@@ -1,7 +1,7 @@
 import { html, css } from 'lit';
 import { LocalizedLitElement } from '../localized-element';
 import { customElement, property, state } from 'lit/decorators.js';
-import { viewerToolbar, previewSourceButtons } from '../viewer-toolbar';
+import { viewerToolbar, previewSourceSelect } from '../viewer-toolbar';
 
 @customElement('image-viewer')
 export class ImageViewer extends LocalizedLitElement {
@@ -55,10 +55,16 @@ export class ImageViewer extends LocalizedLitElement {
   @state()
   private isSvg = false;
 
+  connectedCallback() {
+    super.connectedCallback();
+    if (this.hasUpdated && this.file && !this.imageUrl) this.imageUrl = URL.createObjectURL(this.file);
+  }
+
   updated(changedProperties: Map<string, unknown>) {
     if (changedProperties.has('file') && this.file) {
       if (this.imageUrl) {
         URL.revokeObjectURL(this.imageUrl);
+        this.imageUrl = '';
       }
       this.imageUrl = URL.createObjectURL(this.file);
       this.isSvg = this.file.type === 'image/svg+xml' || this.file.name.endsWith('.svg');
@@ -81,7 +87,7 @@ export class ImageViewer extends LocalizedLitElement {
     return html`
       ${this.isSvg ? html`
         ${viewerToolbar({
-          view: previewSourceButtons(this.showSource, () => this.showSource = false, () => this.showSource = true),
+          view: previewSourceSelect(this.showSource, () => this.showSource = false, () => this.showSource = true),
         })}
       ` : ''}
       ${this.showSource && this.isSvg

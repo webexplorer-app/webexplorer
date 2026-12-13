@@ -3,7 +3,7 @@ import { html as staticHtml, literal } from 'lit/static-html.js';
 import { customElement, property, state } from 'lit/decorators.js';
 import { styleMap } from 'lit/directives/style-map.js';
 import { LocalizedLitElement } from '../localized-element';
-import { previewSourceButtons, viewerToolbar } from '../viewer-toolbar';
+import { previewSourceSelect, viewerToolbar } from '../viewer-toolbar';
 import { t } from '../../common/Localization';
 import { JsonRepair } from '../../common/json-repair';
 import { checkNaoDocumentComplexity, MAX_NAODOC_BYTES, parseNaoDocument, type NaoBlock, type NaoCell, type NaoDocument, type NaoInline, type NaoStyle } from '../../common/naodoc';
@@ -192,7 +192,7 @@ export class NaoDocViewer extends LocalizedLitElement {
     const document = this.document;
     return html`
       ${viewerToolbar({
-        view: previewSourceButtons(this.showSource, () => this.showSource = false, () => this.showSource = true, 'JSON'),
+        view: previewSourceSelect(this.showSource, () => this.showSource = false, () => this.showSource = true, 'JSON'),
         info: document ? html`NAODOC · ${document.body.kind} · ${document.resources.length} ${t('naodoc-resources', 'resources')}` : html`NAODOC`,
       })}
       ${this.jsonRepair.render(() => { if (this.file) void this.loadDocument(this.file, true); })}

@@ -103,7 +103,7 @@ export class PsdViewer extends LocalizedLitElement {
         <div class="preview"><img src=${this.previewUrl ?? ''} alt=${this.file?.name ?? 'PSD preview'}></div>
         <aside class="sidebar">
           <div class="metadata">${this.width} × ${this.height} px · ${this.layers.length} ${t('layers', 'layers')}</div>
-          <h2>${t('layers', 'Layers')}</h2>
+          <h2 class="ui-panel-header">${t('layers', 'Layers')}</h2>
           ${this.layers.map(layer => html`<div class="layer ${layer.hidden ? 'hidden' : ''}" style=${`padding-left: ${0.75 + layer.depth * 1.1}rem`} title=${layer.name}>${layer.hidden ? '○' : '●'} ${layer.name}</div>`)}
         </aside>
       </div>

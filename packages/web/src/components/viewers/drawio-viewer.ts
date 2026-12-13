@@ -2,7 +2,7 @@ import { html, css } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 import { LocalizedLitElement } from '../localized-element';
 import { t } from '../../common/Localization';
-import { viewerToolbar, previewSourceButtons } from '../viewer-toolbar';
+import { viewerToolbar, previewSourceSelect } from '../viewer-toolbar';
 
 @customElement('drawio-viewer')
 export class DrawioViewer extends LocalizedLitElement {
@@ -354,7 +354,7 @@ export class DrawioViewer extends LocalizedLitElement {
     return html`
       <div>
         ${viewerToolbar({
-          view: previewSourceButtons(this.showSource, () => this.showSource = false, () => this.showSource = true),
+          view: previewSourceSelect(this.showSource, () => this.showSource = false, () => this.showSource = true),
           info: html`${this.pages.length} page(s)`,
         })}
         ${this.showSource

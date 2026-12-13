@@ -3,9 +3,10 @@ import { customElement, property, state } from 'lit/decorators.js';
 import { LocalizedLitElement } from '../localized-element';
 import { t } from '../../common/Localization';
 import sqlWasmUrl from 'sql.js/dist/sql-wasm.wasm?url';
+import type { Database } from 'sql.js';
+import { quoteSqlIdentifier } from '../../common/sqlite';
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type SqlJsDatabase = any;
+type SqlJsDatabase = Database;
 
 interface TableInfo {
   name: string;
@@ -183,7 +184,6 @@ export class SqliteViewer extends LocalizedLitElement {
 
     try {
       // Initialize SQL.js
-      // @ts-expect-error - sql.js doesn't have type declarations
       const initSqlJs = (await import('sql.js')).default;
       const SQL = await initSqlJs({
         locateFile: () => sqlWasmUrl
@@ -203,13 +203,13 @@ export class SqliteViewer extends LocalizedLitElement {
         
         this.tables = tableNames.map((name: string) => {
           // Get column info
-          const columnsResult = this.db!.exec(`PRAGMA table_info("${name}")`);
+          const columnsResult = this.db!.exec(`PRAGMA table_info(${quoteSqlIdentifier(name)})`);
           const columns = columnsResult.length > 0 
             ? columnsResult[0].values.map((row: unknown[]) => row[1] as string)
             : [];
           
           // Get row count
-          const countResult = this.db!.exec(`SELECT COUNT(*) FROM "${name}"`);
+          const countResult = this.db!.exec(`SELECT COUNT(*) FROM ${quoteSqlIdentifier(name)}`);
           const rowCount = countResult.length > 0 
             ? countResult[0].values[0][0] as number
             : 0;
@@ -238,7 +238,7 @@ export class SqliteViewer extends LocalizedLitElement {
 
     try {
       // Get first 1000 rows
-      const result = this.db.exec(`SELECT * FROM "${tableName}" LIMIT 1000`);
+      const result = this.db.exec(`SELECT * FROM ${quoteSqlIdentifier(tableName)} LIMIT 1000`);
       
       if (result.length > 0) {
         this.tableData = {

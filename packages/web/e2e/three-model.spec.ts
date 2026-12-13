@@ -1,3 +1,4 @@
+import { fileToolbar } from './editing-helpers';
 import { test, expect, type Page, type Locator } from '@playwright/test';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -21,7 +22,7 @@ async function openModel(page: Page, file: string) {
   await page.locator('file-picker input[type="file"]').setInputFiles(path.join(fixtures, file));
   const viewer = page.locator('three-viewer');
   await expect(viewer.locator('canvas')).toBeVisible();
-  await expect(viewer.locator('.ui-toolbar-info')).toContainText(/[1-9]\d* meshes/);
+  await expect(fileToolbar(page).locator('.ui-toolbar-info')).toContainText(/[1-9]\d* meshes/);
   await expect(viewer.getByRole('alert')).toHaveCount(0);
   return viewer;
 }
@@ -108,7 +109,7 @@ test.describe('3D model formats', () => {
         name, mimeType: 'application/octet-stream', buffer: content,
       });
       const viewer = page.locator('three-viewer');
-      await expect(viewer.locator('.ui-toolbar-info')).toContainText('1 meshes · 4 triangles');
+      await expect(fileToolbar(page).locator('.ui-toolbar-info')).toContainText('1 meshes · 4 triangles');
       await expect(viewer.getByRole('alert')).toHaveCount(0);
       await expectRendered(viewer);
     });
@@ -132,7 +133,7 @@ test.describe('3D model formats', () => {
       await expectRendered(viewer);
 
       await page.setViewportSize({ width: 375, height: 812 });
-      await viewer.getByRole('button', { name: 'Fit model', exact: true }).click();
+      await page.locator('file-viewer').first().getByRole('button', { name: 'Fit model', exact: true }).click();
       await expectRendered(viewer);
       const bounds = await viewer.locator('canvas').boundingBox();
       expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(375);
@@ -153,7 +154,7 @@ test.describe('3D model formats', () => {
     const input = viewer.locator('input[type="file"]');
     await input.setInputFiles(path.join(fixtures, 'test.mtl'));
     await expect(viewer.locator('.status').first()).toContainText('test.mtl');
-    await expect(viewer.locator('.ui-toolbar-info')).toContainText(/[1-9]\d* meshes/);
+    await expect(fileToolbar(page).locator('.ui-toolbar-info')).toContainText(/[1-9]\d* meshes/);
     const colors = await viewer.evaluate(element => {
       const colors: Record<string, string> = {};
       (element as ModelViewer).model!.traverse(object => {
@@ -168,10 +169,10 @@ test.describe('3D model formats', () => {
     expect(colors.Metal_Yellow).toBe('bf4400');
     expect(Object.keys(colors)).toContain('Glass');
     await expectRendered(viewer);
-    await viewer.getByRole('button', { name: 'Clear materials', exact: true }).click();
-    await expect(viewer.getByRole('button', { name: 'Clear materials', exact: true })).toHaveCount(0);
+    await page.locator('file-viewer').first().getByRole('button', { name: 'Clear materials', exact: true }).click();
+    await expect(page.locator('file-viewer').first().getByRole('button', { name: 'Clear materials', exact: true })).toHaveCount(0);
     await expect(viewer.locator('.status')).toContainText('Optional: load a companion MTL');
-    await expect(viewer.locator('.ui-toolbar-info')).toContainText(/[1-9]\d* meshes/);
+    await expect(fileToolbar(page).locator('.ui-toolbar-info')).toContainText(/[1-9]\d* meshes/);
     await expectRendered(viewer);
   });
 
@@ -184,7 +185,7 @@ test.describe('3D model formats', () => {
     });
     const viewer = page.locator('three-viewer');
     await expect(viewer).toHaveJSProperty('format', 'blend');
-    await expect(viewer.locator('.ui-toolbar-info')).toContainText(/[1-9]\d* meshes/);
+    await expect(fileToolbar(page).locator('.ui-toolbar-info')).toContainText(/[1-9]\d* meshes/);
     await expectRendered(viewer);
   });
 
@@ -205,7 +206,7 @@ test.describe('3D model formats', () => {
       await expect(viewer.getByRole('alert')).toContainText('Loading Failure:');
       if (message) await expect(viewer.getByRole('alert')).toContainText(message);
       await expect(viewer.getByRole('status')).toHaveCount(0);
-      await expect(viewer.getByRole('button', { name: 'Fit model', exact: true })).toBeDisabled();
+      await expect(page.locator('file-viewer').first().getByRole('button', { name: 'Fit model', exact: true })).toBeDisabled();
     });
   }
 
@@ -216,7 +217,7 @@ test.describe('3D model formats', () => {
     await expect(viewer.getByRole('alert')).toContainText('No materials found');
     await input.setInputFiles(path.join(fixtures, 'test.mtl'));
     await expect(viewer.getByRole('alert')).toHaveCount(0);
-    await expect(viewer.locator('.ui-toolbar-info')).toContainText(/[1-9]\d* meshes/);
+    await expect(fileToolbar(page).locator('.ui-toolbar-info')).toContainText(/[1-9]\d* meshes/);
     await expectRendered(viewer);
   });
 
@@ -256,7 +257,7 @@ test.describe('3D model formats', () => {
       if (!disposed) throw new Error('Previous mesh geometry was not disposed');
     });
     await expect(viewer.getByRole('alert')).toContainText('No renderable mesh geometry');
-    await expect(viewer.locator('.ui-toolbar-info')).toContainText('0 meshes');
+    await expect(fileToolbar(page).locator('.ui-toolbar-info')).toContainText('0 meshes');
   });
 
   test('disposes GPU resources and stops rendering when the viewer is removed', async ({ page }) => {

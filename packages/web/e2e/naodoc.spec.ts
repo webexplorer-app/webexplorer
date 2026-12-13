@@ -1,3 +1,4 @@
+import { fileToolbar, openToolbarMenu } from './editing-helpers';
 import { expect, test, type Page } from '@playwright/test';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -55,7 +56,7 @@ async function openSource(page: Page, source: string, name = 'preview.naodoc', m
   });
   const viewer = page.locator('naodoc-viewer');
   await expect(viewer).toBeVisible();
-  await expect(viewer.getByRole('toolbar').first()).toBeVisible();
+  await expect(fileToolbar(page)).toBeVisible();
   return viewer;
 }
 
@@ -71,22 +72,22 @@ test('opens the supplied NAODOC fixture and provides a searchable JSON tree alon
   await expect(viewer.getByRole('heading', { name: 'Future', exact: true })).toBeVisible();
   await expect(viewer.locator('.fluid')).toContainText("Claude's capabilities");
   await expect(viewer.getByRole('alert')).toHaveCount(0);
-  const toolbar = viewer.getByRole('toolbar', { name: 'File viewer' }).first();
+  const toolbar = fileToolbar(page);
   await expect(toolbar.getByRole('button', { name: 'Text', exact: true })).toHaveCount(0);
-  await toolbar.getByRole('button', { name: 'JSON', exact: true }).click();
+  await toolbar.getByRole('combobox', { name: 'View mode', exact: true }).first().selectOption('source');
   const json = viewer.locator('tree-viewer');
   await expect(json.locator('.key').filter({ hasText: /^Schema$/ })).toBeVisible();
   await expect(json.locator('.value.string').filter({ hasText: /^nao-doc\/1$/ })).toBeVisible();
-  await expect(toolbar.getByRole('button', { name: 'JSON', exact: true })).toHaveAttribute('aria-pressed', 'true');
-  await json.getByRole('button', { name: 'Collapse All', exact: true }).click();
+  await expect(toolbar.getByRole('combobox', { name: 'View mode', exact: true }).first()).toHaveValue('source');
+  await fileToolbar(page).getByRole('button', { name: 'Collapse All', exact: true }).click();
   await expect(json.locator('.key')).toHaveCount(0);
-  await json.getByRole('button', { name: 'Expand All', exact: true }).click();
-  await json.getByRole('textbox', { name: 'Search...' }).fill('Introduction');
+  await fileToolbar(page).getByRole('button', { name: 'Expand All', exact: true }).click();
+  await fileToolbar(page).getByRole('textbox', { name: 'Search...' }).fill('Introduction');
   await expect(json.locator('.node-row.highlight')).toContainText('Introduction');
   await expect(json.locator('[contenteditable="true"]')).toHaveCount(0);
-  await toolbar.getByRole('button', { name: 'Preview', exact: true }).click();
+  await toolbar.getByRole('combobox', { name: 'View mode', exact: true }).first().selectOption('preview');
   await expect(viewer.locator('.fluid > p')).toHaveCount(3);
-  await expect(toolbar.getByRole('button', { name: 'Preview', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(toolbar.getByRole('combobox', { name: 'View mode', exact: true }).first()).toHaveValue('preview');
 });
 
 test('routes by the registered media type and displays metadata and empty content', async ({ page }) => {
@@ -96,7 +97,7 @@ test('routes by the registered media type and displays metadata and empty conten
   await expect(viewer.locator('.metadata')).toContainText('Writer A, Writer B');
   await expect(viewer.locator('.preview')).toHaveAttribute('lang', 'fr-FR');
   await expect(viewer.locator('.fluid')).toHaveText('No data');
-  await viewer.getByRole('button', { name: 'JSON', exact: true }).click();
+  await fileToolbar(page).getByRole('combobox', { name: 'View mode', exact: true }).first().selectOption('source');
   await expect(viewer.locator('tree-viewer .value.string').filter({ hasText: /^Example title$/ })).toBeVisible();
 });
 
@@ -111,9 +112,9 @@ test('preserves literal JSON property names and types instead of interpreting th
     Extra: { '@count': 42, '@enabled': true, '@missing': null, list: ['Array item'] },
   };
   const viewer = await openDocument(page, value);
-  await viewer.getByRole('button', { name: 'JSON', exact: true }).click();
+  await fileToolbar(page).getByRole('combobox', { name: 'View mode', exact: true }).first().selectOption('source');
   const json = viewer.locator('tree-viewer');
-  await json.getByRole('button', { name: 'Expand All', exact: true }).click();
+  await fileToolbar(page).getByRole('button', { name: 'Expand All', exact: true }).click();
   for (const [key, value] of Object.entries(properties)) {
     const label = json.locator('.key').filter({ hasText: new RegExp(`^${key}$`) });
     await expect(label).toBeVisible();
@@ -131,30 +132,32 @@ test('preserves literal JSON property names and types instead of interpreting th
 test('keeps nested JSON toolbar keys and mobile layout independent of the Preview/JSON toggle', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   const viewer = await openDocument(page, document([paragraph('Keyboard document')]));
-  const toolbar = viewer.getByRole('toolbar').first();
-  const preview = toolbar.getByRole('button', { name: 'Preview', exact: true });
-  const source = toolbar.getByRole('button', { name: 'JSON', exact: true });
-  await preview.focus();
-  await preview.press('ArrowRight');
+  const toolbar = fileToolbar(page);
+  const source = toolbar.getByRole('combobox', { name: 'View mode', exact: true });
+  await source.focus();
+  await source.press('End');
   await expect(source).toBeFocused();
-  await source.press('Space');
-  await expect(source).toHaveAttribute('aria-pressed', 'true');
+  await expect(source).toHaveValue('source');
   const json = viewer.locator('tree-viewer');
-  const expand = json.getByRole('button', { name: 'Expand All', exact: true });
-  const collapse = json.getByRole('button', { name: 'Collapse All', exact: true });
+  const expand = fileToolbar(page).getByRole('button', { name: 'Expand All', exact: true });
+  const collapse = fileToolbar(page).getByRole('button', { name: 'Collapse All', exact: true });
   await collapse.focus();
   await collapse.press('Home');
+  const tools = toolbar.getByRole('button', { name: 'Tools', exact: true });
+  await expect(tools).toBeFocused();
+  await tools.press('ArrowRight');
   await expect(expand).toBeFocused();
   await expand.press('Enter');
-  const search = json.getByRole('textbox', { name: 'Search...' });
+  const search = fileToolbar(page).getByRole('textbox', { name: 'Search...' });
+  await openToolbarMenu(toolbar, 'Tools');
   await search.fill('Keyboard document');
   await search.press('Home');
   await search.press('ArrowRight');
   await search.press('x');
   await expect(search).toHaveValue('Kxeyboard document');
-  await expect(source).toHaveAttribute('aria-pressed', 'true');
+  await expect(source).toHaveValue('source');
   expect(await page.evaluate(() => globalThis.document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
-  for (const button of await viewer.getByRole('button').all()) {
+  for (const button of await fileToolbar(page).getByRole('button').all()) {
     const bounds = await button.boundingBox();
     expect(bounds).not.toBeNull();
     expect(bounds!.x).toBeGreaterThanOrEqual(0);
@@ -162,8 +165,8 @@ test('keeps nested JSON toolbar keys and mobile layout independent of the Previe
   }
   await source.focus();
   await source.press('Home');
-  await expect(preview).toBeFocused();
-  await preview.press('Enter');
+  await expect(source).toBeFocused();
+  await expect(source).toHaveValue('preview');
   await expect(viewer.locator('.fluid')).toHaveText('Keyboard document');
 });
 
@@ -320,7 +323,7 @@ for (const [name, value, message] of [
     const viewer = await openDocument(page, value);
     await expect(viewer.getByRole('alert')).toContainText(message);
     await expect(viewer.locator('.fluid, .page')).toHaveCount(0);
-    await viewer.getByRole('button', { name: 'JSON', exact: true }).click();
+    await fileToolbar(page).getByRole('combobox', { name: 'View mode', exact: true }).first().selectOption('source');
     const json = viewer.locator('tree-viewer');
     await expect(json.locator('.key').first()).toBeVisible();
     expect(await json.evaluate(async element => JSON.parse(await (element as HTMLElement & { file: File }).file.text()))).toEqual(value);
@@ -355,13 +358,13 @@ for (const limit of ['file size', 'nesting', 'JSON values', 'page count']) {
     const viewer = await openSource(page, source(true));
     await expect(viewer.getByRole('alert')).toHaveCount(0);
     if (limit === 'page count') await expect(viewer.locator('.page')).toHaveCount(200);
-    await viewer.getByRole('button', { name: 'JSON', exact: true }).click();
+    await fileToolbar(page).getByRole('combobox', { name: 'View mode', exact: true }).first().selectOption('source');
     await expect(viewer.locator('tree-viewer .key').filter({ hasText: /^Schema$/ })).toBeVisible();
     await openSource(page, source(false));
     const message = limit === 'file size' ? 'limited to 10 MB'
       : limit === 'page count' ? 'at most 200 pages' : 'complexity limits';
     await expect(viewer.getByRole('alert')).toContainText(message);
-    await viewer.getByRole('button', { name: 'JSON', exact: true }).click();
+    await fileToolbar(page).getByRole('combobox', { name: 'View mode', exact: true }).first().selectOption('source');
     if (limit === 'page count') {
       await expect(viewer.locator('tree-viewer .key').filter({ hasText: /^Schema$/ })).toBeVisible();
     } else {
@@ -380,7 +383,7 @@ test('does not build a JSON tree for excessive nesting, even with an invalid sch
     nested = next;
   }
   const viewer = await openDocument(page, value);
-  await viewer.getByRole('button', { name: 'JSON', exact: true }).click();
+  await fileToolbar(page).getByRole('combobox', { name: 'View mode', exact: true }).first().selectOption('source');
   await expect(viewer.getByRole('alert')).toContainText('complexity limits');
   await expect(viewer.locator('tree-viewer')).toHaveCount(0);
   await expect(viewer.locator('.source > pre')).toHaveText(JSON.stringify(value));
@@ -390,14 +393,14 @@ test('supports explicit JSON repair and ignores a stale file read', async ({ pag
   const original = JSON.stringify(document([paragraph('Recovered text')])).replace(/}$/, ',}');
   const viewer = await openSource(page, original, 'broken.naodoc', 'application/vnd.nao.document');
   await expect(viewer.getByRole('alert')).toBeVisible();
-  await viewer.getByRole('button', { name: 'JSON', exact: true }).click();
+  await fileToolbar(page).getByRole('combobox', { name: 'View mode', exact: true }).first().selectOption('source');
   await expect(viewer.locator('tree-viewer')).toHaveCount(0);
   await expect(viewer.locator('.source > pre')).toContainText('Recovered text');
   await viewer.getByRole('button', { name: 'Repair JSON', exact: true }).click();
   await expect(viewer.locator('tree-viewer')).toBeVisible();
-  await viewer.locator('tree-viewer').getByRole('button', { name: 'Expand All', exact: true }).click();
+  await fileToolbar(page).getByRole('button', { name: 'Expand All', exact: true }).click();
   await expect(viewer.locator('tree-viewer .value.string').filter({ hasText: /^Recovered text$/ })).toBeVisible();
-  await viewer.getByRole('button', { name: 'Preview', exact: true }).click();
+  await fileToolbar(page).getByRole('combobox', { name: 'View mode', exact: true }).first().selectOption('preview');
   await expect(viewer.locator('.fluid')).toHaveText('Recovered text');
   await expect(viewer.getByRole('status')).toContainText('original file is unchanged');
   expect(await viewer.evaluate(element => (element as HTMLElement & { file: File }).file.text())).toBe(original);
@@ -415,8 +418,8 @@ test('supports explicit JSON repair and ignores a stale file read', async ({ pag
   });
   await expect(viewer.locator('.fluid')).toHaveText('Latest text');
   await expect(viewer.getByRole('alert')).toHaveCount(0);
-  await viewer.getByRole('button', { name: 'JSON', exact: true }).click();
-  await viewer.locator('tree-viewer').getByRole('button', { name: 'Expand All', exact: true }).click();
+  await fileToolbar(page).getByRole('combobox', { name: 'View mode', exact: true }).first().selectOption('source');
+  await fileToolbar(page).getByRole('button', { name: 'Expand All', exact: true }).click();
   await expect(viewer.locator('tree-viewer .value.string').filter({ hasText: /^Latest text$/ })).toBeVisible();
   await expect(viewer.getByRole('status')).toHaveCount(0);
 });
@@ -453,15 +456,15 @@ for (const repair of [false, true]) {
     await expect(viewer.locator('.fluid')).toHaveText('Reconnected text');
     if (repair) await expect(viewer.getByRole('status')).toContainText('original file is unchanged');
     else await expect(viewer.getByRole('status')).toHaveCount(0);
-    await viewer.getByRole('button', { name: 'JSON', exact: true }).click();
-    await viewer.locator('tree-viewer').getByRole('button', { name: 'Expand All', exact: true }).click();
+    await fileToolbar(page).getByRole('combobox', { name: 'View mode', exact: true }).first().selectOption('source');
+    await fileToolbar(page).getByRole('button', { name: 'Expand All', exact: true }).click();
     await expect(viewer.locator('tree-viewer .value.string').filter({ hasText: /^Reconnected text$/ })).toBeVisible();
   });
 }
 
 test('clears a pending document, ignores its rejected read, and loads a replacement', async ({ page }) => {
   const viewer = await openDocument(page, document([paragraph('Initial text')]));
-  await viewer.getByRole('button', { name: 'JSON', exact: true }).click();
+  await fileToolbar(page).getByRole('combobox', { name: 'View mode', exact: true }).first().selectOption('source');
   await expect(viewer.locator('tree-viewer')).toBeVisible();
   await viewer.evaluate(async element => {
     const viewer = element as LitElement & { file: File | null };
@@ -480,5 +483,5 @@ test('clears a pending document, ignores its rejected read, and loads a replacem
     (element as HTMLElement & { file: File }).file = new File([source], 'replacement.naodoc');
   }, JSON.stringify(document([paragraph('Replacement text')])));
   await expect(viewer.locator('.fluid')).toHaveText('Replacement text');
-  await expect(viewer.getByRole('button', { name: 'Preview', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(fileToolbar(page).getByRole('combobox', { name: 'View mode', exact: true }).first()).toHaveValue('preview');
 });

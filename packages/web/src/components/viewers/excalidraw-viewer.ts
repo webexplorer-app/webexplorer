@@ -2,7 +2,7 @@ import { html, css } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 import { LocalizedLitElement } from '../localized-element';
 import { t } from '../../common/Localization';
-import { viewerToolbar, previewSourceButtons } from '../viewer-toolbar';
+import { viewerToolbar, previewSourceSelect } from '../viewer-toolbar';
 import { JsonRepair } from '../../common/json-repair';
 
 // Simple Excalidraw renderer — renders elements to SVG without React dependency
@@ -252,7 +252,7 @@ export class ExcalidrawViewer extends LocalizedLitElement {
       ${this.jsonRepair.render(() => { void this.loadDiagram(true); })}
       <div>
         ${viewerToolbar({
-          view: previewSourceButtons(this.showSource, () => this.showSource = false, () => this.showSource = true),
+          view: previewSourceSelect(this.showSource, () => this.showSource = false, () => this.showSource = true),
           info: html`${this.elementCount} element(s)`,
         })}
         ${this.showSource

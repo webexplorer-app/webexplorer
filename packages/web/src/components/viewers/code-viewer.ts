@@ -3,7 +3,7 @@ import type { PropertyValues } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 import { LocalizedLitElement } from '../localized-element';
 import { t } from '../../common/Localization';
-import { viewerToolbar, toolbarButton } from '../viewer-toolbar';
+import { viewerToolbar, toolbarButton, previewSourceSelect } from '../viewer-toolbar';
 
 // CodeMirror imports
 import { EditorView, lineNumbers, highlightActiveLine, highlightActiveLineGutter } from '@codemirror/view';
@@ -136,83 +136,8 @@ export class CodeViewer extends LocalizedLitElement {
       overflow: auto;
     }
 
-    .preview-dialog-overlay {
-      position: fixed;
-      inset: 0;
-      background: rgba(0, 0, 0, 0.6);
-      z-index: 1000;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      padding: 1rem;
-    }
-
-    .preview-dialog {
-      background: white;
-      border-radius: 8px;
-      width: 90vw;
-      height: 85vh;
-      max-width: 1200px;
-      display: flex;
-      flex-direction: column;
-      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
-      overflow: hidden;
-    }
-
-    .preview-dialog-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 0.75rem 1rem;
-      background: var(--surface-alt, #f5f5f5);
-      border-bottom: 1px solid var(--border, #ddd);
-      flex-shrink: 0;
-    }
-
-    .preview-dialog-header span {
-      font-size: 0.875rem;
-      font-weight: 500;
-      color: #333;
-    }
-
-    .preview-dialog-close {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      width: 28px;
-      height: 28px;
-      border: none;
-      background: transparent;
-      border-radius: 4px;
-      cursor: pointer;
-      font-size: 1.25rem;
-      color: #666;
-      transition: background 0.15s;
-    }
-
-    .preview-dialog-close:hover {
-      background: var(--surface-hover, #e0e0e0);
-    }
-
-    .preview-dialog iframe {
-      flex: 1;
-      width: 100%;
-      border: none;
-      background: white;
-    }
-
-    @media (max-width: 768px) {
-      .preview-dialog {
-        width: 100vw;
-        height: 100vh;
-        max-width: none;
-        border-radius: 0;
-      }
-
-      .preview-dialog-overlay {
-        padding: 0;
-      }
-    }
+    [hidden] { display: none !important; }
+    .html-preview { width: 100%; min-height: 70vh; border: none; background: white; }
 
     .cm-editor {
       font-family: var(--font-mono, ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace);
@@ -470,12 +395,6 @@ export class CodeViewer extends LocalizedLitElement {
     this.createEditor();
   }
 
-  private closePreviewOnBackdrop(e: Event) {
-    if ((e.target as HTMLElement).classList.contains('preview-dialog-overlay')) {
-      this.showPreview = false;
-    }
-  }
-
   private formatFileSize(bytes: number): string {
     if (bytes < 1024) return `${bytes} B`;
     if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
@@ -489,10 +408,9 @@ export class CodeViewer extends LocalizedLitElement {
   private renderToolbar() {
     const canPrettify = this.getPrettierParser(this.language) !== null;
     return viewerToolbar({
-      view: html`
-        ${this.hasPreview()
-          ? toolbarButton(t('preview', 'Preview'), () => this.showPreview = !this.showPreview, { pressed: this.showPreview })
-          : nothing}
+      view: this.hasPreview() ? previewSourceSelect(!this.showPreview, () => this.showPreview = true,
+        () => this.showPreview = false) : nothing,
+      tools: !this.showPreview ? html`
         ${toolbarButton(t('word-wrap', 'Word Wrap'), () => this.wordWrap = !this.wordWrap, { pressed: this.wordWrap })}
         ${canPrettify
           ? toolbarButton(
@@ -500,7 +418,7 @@ export class CodeViewer extends LocalizedLitElement {
             () => this.togglePrettify(),
             { pressed: this.prettified, disabled: this.formatting },
           ) : nothing}
-      `,
+      ` : nothing,
       info: html`
         <span class="language-badge">${this.language}</span>
         ${this.lineCount} ${t('lines', 'lines')} · ${this.formatFileSize(this.file?.size || 0)}
@@ -520,25 +438,11 @@ export class CodeViewer extends LocalizedLitElement {
     return html`
       <div class="container">
         ${this.renderToolbar()}
-        <div class="editor-container"></div>
+        <div class="editor-container" ?hidden=${this.showPreview && this.hasPreview()}></div>
+        ${this.showPreview && this.hasPreview() ? html`
+          <iframe class="html-preview" title=${t('preview', 'Preview')} sandbox="allow-scripts" srcdoc=${this.originalContent}></iframe>
+        ` : nothing}
       </div>
-      ${this.showPreview && this.hasPreview()
-        ? html`
-          <div class="preview-dialog-overlay" @click=${this.closePreviewOnBackdrop}>
-            <div class="preview-dialog">
-              <div class="preview-dialog-header">
-                <span>${t('preview', 'Preview')} — ${this.file?.name}</span>
-                <button class="preview-dialog-close" @click=${() => this.showPreview = false}>×</button>
-              </div>
-              <iframe
-                sandbox="allow-scripts"
-                srcdoc=${this.originalContent}
-              ></iframe>
-            </div>
-          </div>
-        `
-        : nothing
-      }
     `;
   }
 }

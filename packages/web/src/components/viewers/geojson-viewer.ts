@@ -2,7 +2,7 @@ import { html, css } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 import { LocalizedLitElement } from '../localized-element';
 import { t } from '../../common/Localization';
-import { viewerToolbar, previewSourceButtons } from '../viewer-toolbar';
+import { viewerToolbar, previewSourceSelect } from '../viewer-toolbar';
 import { JsonRepair } from '../../common/json-repair';
 
 @customElement('geojson-viewer')
@@ -228,7 +228,7 @@ export class GeoJsonViewer extends LocalizedLitElement {
       ${this.jsonRepair.render(() => { void this.loadGeoJson(true); })}
       <div>
         ${viewerToolbar({
-          view: previewSourceButtons(this.showSource, () => this.switchToMap(), () => this.showSource = true),
+          view: previewSourceSelect(this.showSource, () => this.switchToMap(), () => this.showSource = true),
           info: html`${this.featureCount} feature(s)`,
         })}
         ${this.showSource

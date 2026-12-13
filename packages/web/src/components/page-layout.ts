@@ -84,6 +84,9 @@ export class PageContent extends StyledLitElement {
       flex: 1;
       min-height: 0;
     }
+    :host([flush]) :is(.page-content, .container) {
+      padding: 0;
+    }
     :host([fill-viewport]) :is(.page-content, .container) {
       height: 100%;
       padding: 0;

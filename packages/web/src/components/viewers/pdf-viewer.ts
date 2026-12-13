@@ -35,6 +35,12 @@ const THEME_OVERRIDE_TOOLBAR = `
   input[type="number"] {
     width: 4.5rem;
   }
+  .pdf__toolbar__warning__content {
+    background: var(--background, #fff);
+    color: var(--text, #333);
+    border-color: var(--border, #ddd);
+    border-radius: var(--ui-dialog-radius, 12px);
+  }
   @container pdf-toolbar (max-width: 48rem) {
     .pdf__toolbar__menu__items > .pdf__toolbar__item__group {
       padding: var(--ui-toolbar-padding, 0.5rem 0.75rem);
@@ -61,6 +67,34 @@ const THEME_OVERRIDE_PANEL = `
     border-color: var(--border, #ddd);
     color: var(--text, #333);
   }
+  :host(pdf-editor) .pdf__editor__panel { max-height: none; overflow: visible; }
+  :host(pdf-editor) h3 {
+    margin: -8px -8px 8px;
+    padding: var(--ui-toolbar-padding, 0.5rem 0.75rem);
+    border-block-end: 1px solid var(--border, #ddd);
+    background: var(--surface, #f5f5f5);
+    color: var(--text, #333);
+    font-size: var(--ui-font-size, 0.875rem);
+  }
+`;
+
+const THEME_OVERRIDE_DIALOG = `
+  ${controlStyles.cssText}
+  :host { color: var(--text, #333); font-family: var(--ui-font, system-ui, sans-serif); }
+  :is(.pdf__downloader__dialog, .pdf__printer__dialog) { background: var(--ui-overlay, rgba(0, 0, 0, 0.6)); }
+  :is(.pdf__downloader__content, .pdf__printer__content) {
+    box-sizing: border-box;
+    max-width: calc(100vw - 2rem);
+    max-height: calc(100vh - 2rem);
+    background: var(--background, #fff);
+    color: var(--text, #333);
+    border: 1px solid var(--border, #ddd);
+    border-radius: var(--ui-dialog-radius, 12px);
+    box-shadow: var(--shadow-lg, 0 10px 15px rgba(0, 0, 0, 0.1));
+  }
+  .pdf__downloader__content p { color: var(--text-secondary, #666); }
+  .pdf__downloader__content a { background: var(--accent, #0066cc); color: var(--text-inverse, #fff); border-color: var(--accent, #0066cc); }
+  .pdf__downloader__content a:hover { background: var(--accent-hover, #0052a3); color: var(--text-inverse, #fff); }
 `;
 
 /** Cache parsed CSSStyleSheets so we don't re-create them every time. */
@@ -116,7 +150,7 @@ export class PdfViewer extends StyledLitElement {
       border-right: 1px solid var(--border, #ddd);
       background: var(--background-alt, #fafafa);
     }
-    .pdf-sidebar[hidden] {
+    .pdf-sidebar[hidden], pdf-editor[hidden] {
       display: none;
     }
     .pdf-main {
@@ -160,6 +194,8 @@ export class PdfViewer extends StyledLitElement {
 
   @state()
   private sidebarVisible = false;
+  @state()
+  private editorVisible = false;
 
   private worker: Worker | null = null;
 
@@ -210,12 +246,23 @@ export class PdfViewer extends StyledLitElement {
     const root = this.shadowRoot;
     if (!root) return;
     const toolbar = root.querySelector('pdf-toolbar');
-    if (toolbar) injectThemeStyles(toolbar, THEME_OVERRIDE_TOOLBAR);
+    if (toolbar) {
+      injectThemeStyles(toolbar, THEME_OVERRIDE_TOOLBAR);
+      this.syncToolbarButtons(toolbar);
+    }
 
     const panels = root.querySelectorAll(
-      'pdf-thumbnails, pdf-bookmarks, pdf-search, pdf-metadata, pdf-attachments, pdf-signatures'
+      'pdf-thumbnails, pdf-bookmarks, pdf-search, pdf-metadata, pdf-attachments, pdf-signatures, pdf-editor'
     );
     panels.forEach((el) => injectThemeStyles(el, THEME_OVERRIDE_PANEL));
+    root.querySelectorAll('pdf-downloader, pdf-printer').forEach(el => injectThemeStyles(el, THEME_OVERRIDE_DIALOG));
+  }
+
+  private syncToolbarButtons(toolbar: Element) {
+    for (const key of SIDEBAR_PLUGIN_KEYS) {
+      const button = toolbar.shadowRoot?.querySelector(`button[data-plugin-key="${key}"]`);
+      if (button) button.setAttribute('aria-pressed', String(button.classList.contains('active')));
+    }
   }
 
   private async loadFile() {
@@ -224,6 +271,7 @@ export class PdfViewer extends StyledLitElement {
     this.loading = true;
     this.error = '';
     this.sidebarVisible = false;
+    this.editorVisible = false;
 
     try {
       const arrayBuffer = await this.file.arrayBuffer();
@@ -255,6 +303,10 @@ export class PdfViewer extends StyledLitElement {
   private onPluginsChange = (event: CustomEvent<{
     plugins: Record<PdfApplicatinPluginKey, PdfApplicatinPluginConfiguration>;
   }>) => {
+    const toolbar = this.renderRoot.querySelector('pdf-toolbar');
+    if (toolbar) this.syncToolbarButtons(toolbar);
+    const editor = event.detail.plugins[PdfApplicatinPluginKey.Editor];
+    this.editorVisible = editor.isEnabled && editor.isVisible;
     this.sidebarVisible = SIDEBAR_PLUGIN_KEYS.some(key => {
       const plugin = event.detail.plugins[key];
       return plugin.isEnabled && plugin.isVisible;
@@ -281,7 +333,9 @@ export class PdfViewer extends StyledLitElement {
         >
           <pdf-toolbar @pdf-toolbar-plugins-change=${this.onPluginsChange}></pdf-toolbar>
           <div class="pdf-body">
-            <div class="pdf-sidebar" ?hidden=${!this.sidebarVisible}>
+            <!-- Keep the editor beside pages so native keyboard shortcuts include the document. -->
+            <pdf-editor class="ui-viewer-panel" ?hidden=${!this.editorVisible}></pdf-editor>
+            <div class="pdf-sidebar ui-viewer-panel" ?hidden=${!this.sidebarVisible}>
               <pdf-thumbnails></pdf-thumbnails>
               <pdf-bookmarks></pdf-bookmarks>
               <pdf-search></pdf-search>

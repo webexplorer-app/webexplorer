@@ -2,7 +2,7 @@ import { html, css } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 import { LocalizedLitElement } from '../localized-element';
 import { t } from '../../common/Localization';
-import { viewerToolbar, previewSourceButtons } from '../viewer-toolbar';
+import { viewerToolbar, previewSourceSelect } from '../viewer-toolbar';
 import { JsonRepair } from '../../common/json-repair';
 
 @customElement('vega-viewer')
@@ -175,7 +175,7 @@ export class VegaViewer extends LocalizedLitElement {
       ${this.jsonRepair.render(() => { void this.loadChart(true); })}
       <div>
         ${viewerToolbar({
-          view: previewSourceButtons(this.showSource, () => this.showSource = false, () => this.showSource = true),
+          view: previewSourceSelect(this.showSource, () => this.showSource = false, () => this.showSource = true),
           info: html`${this.specType === 'vega-lite' ? 'Vega-Lite' : 'Vega'}`,
         })}
         ${this.showSource

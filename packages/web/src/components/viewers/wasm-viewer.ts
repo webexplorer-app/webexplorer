@@ -1,12 +1,11 @@
 import { html, css } from 'lit';
-import { StyledLitElement } from '../styled-element';
+import { LocalizedLitElement } from '../localized-element';
 import { customElement, property, state } from 'lit/decorators.js';
-import wabt from 'wabt';
-
-type WabtModule = Awaited<ReturnType<typeof wabt>>;
+import { wasmSource } from '../../common/wasm-editing';
+import { t } from '../../common/Localization';
 
 @customElement('wasm-viewer')
-export class WasmViewer extends StyledLitElement {
+export class WasmViewer extends LocalizedLitElement {
   static styles = css`
     :host {
       display: block;
@@ -29,41 +28,45 @@ export class WasmViewer extends StyledLitElement {
   private code = '';
 
   @state()
-  private wabtModule: WabtModule | null = null;
+  private error = '';
+  @state() private loading = false;
+  private revision = 0;
 
-  async connectedCallback() {
+  connectedCallback() {
     super.connectedCallback();
-    this.wabtModule = await wabt();
+    if (this.hasUpdated && this.file) void this.loadWasm();
+  }
+
+  disconnectedCallback() {
+    super.disconnectedCallback();
+    this.revision++;
   }
 
   updated(changedProperties: Map<string, unknown>) {
-    if ((changedProperties.has('file') || changedProperties.has('wabtModule')) && this.file && this.wabtModule) {
-      this.loadWasm();
+    if (changedProperties.has('file')) {
+      void this.loadWasm();
     }
   }
 
-  private loadWasm() {
-    if (!this.file || !this.wabtModule) return;
-
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = reader.result as ArrayBuffer;
-      const mod = this.wabtModule!.readWasm(new Uint8Array(result), {
-        readDebugNames: true,
-      });
-      if (mod) {
-        this.code = mod.toText({
-          foldExprs: false,
-          inlineExport: false
-        });
-      }
-    };
-    reader.readAsArrayBuffer(this.file);
+  private async loadWasm() {
+    const revision = ++this.revision;
+    const file = this.file;
+    this.code = this.error = '';
+    this.loading = !!file;
+    if (!file) return;
+    try {
+      const code = await wasmSource(file, false);
+      if (revision === this.revision && this.file === file && this.isConnected) this.code = code;
+    } catch (error) {
+      if (revision === this.revision) this.error = error instanceof Error ? error.message : String(error);
+    } finally { if (revision === this.revision) this.loading = false; }
   }
 
   render() {
     return html`
       <div class="wasm-viewer">
+        ${this.loading ? html`<div role="status">${t('loading', 'Loading')}</div>` : ''}
+        ${this.error ? html`<div role="alert">${this.error}</div>` : ''}
         <p>${this.code}</p>
       </div>
     `;
