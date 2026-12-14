@@ -1,4 +1,4 @@
-import { enterEditing, leaveEditing } from './editing-helpers';
+import { enterEditing, expectPanelBoundary, expectPanelSpacing, fileToolbar, leaveEditing } from './editing-helpers';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -13,6 +13,31 @@ async function database(source: string) {
   try { db.run(source); return Buffer.from(db.export()); }
   finally { db.close(); }
 }
+
+test('SQLite table navigation sticks below its outer toolbar and scrolls independently', async ({ page }) => {
+  const bytes = await database(
+    'CREATE TABLE a_items(value INTEGER); INSERT INTO a_items VALUES '
+    + Array.from({ length: 100 }, (_, index) => `(${index})`).join(',') + ';'
+    + Array.from({ length: 40 }, (_, index) => `CREATE TABLE z_extra${index}(value INTEGER);`).join('\n'),
+  );
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.goto('/');
+  await page.waitForLoadState('networkidle');
+  await page.locator('file-picker input[type="file"]').setInputFiles({ name: 'long.db', mimeType: '', buffer: bytes });
+  const viewer = page.locator('sqlite-viewer');
+  await expect(viewer.locator('tbody tr')).toHaveCount(100, { timeout: 15000 });
+  await page.evaluate(() => window.scrollTo(0, 500));
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(400);
+  const navigation = viewer.locator('.table-list');
+  await expectPanelBoundary(navigation, false);
+  const toolbar = fileToolbar(page);
+  await expectPanelSpacing(navigation, toolbar);
+  const scrollY = await page.evaluate(() => window.scrollY);
+  await navigation.hover();
+  await page.mouse.wheel(0, 200);
+  await expect.poll(() => navigation.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
+  expect(await page.evaluate(() => window.scrollY)).toBe(scrollY);
+});
 
 async function query(bytes: Buffer, sql: string) {
   const SQL = await sqlModule;
@@ -249,6 +274,8 @@ test('XLSX edits typed cells while retaining other sheets, formulas, formats and
 
 test('XLSX rejects invalid numbers and array or merged cells remain read-only', async ({ page }) => {
   const book = workbook();
+  delete book.Sheets.Main.A1005;
+  book.Sheets.Main['!ref'] = 'A1:C3';
   book.Sheets.Main.C2.F = 'C2:C3';
   const session = await openTable(page, 'source.xlsx', Buffer.from(XLSX.write(book, { type: 'buffer', bookType: 'xlsx' })));
   await expect(session.getByRole('textbox', { name: 'A3', exact: true })).toBeDisabled();

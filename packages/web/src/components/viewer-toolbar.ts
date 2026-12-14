@@ -154,7 +154,20 @@ class ViewerToolbarDirective extends AsyncDirective {
   private options: ViewerToolbarOptions = {};
   openMenu: 'tools' | 'actions' | null = null;
   private element: HTMLElement | null = null;
-  setElement = (element?: Element) => { this.element = element instanceof HTMLElement ? element : null; };
+  private sizeObserver: ResizeObserver | null = null;
+  setElement = (element?: Element) => {
+    this.sizeObserver?.disconnect();
+    this.sizeObserver = null;
+    this.element = element instanceof HTMLElement ? element : null;
+    if (this.element) {
+      this.sizeObserver = new ResizeObserver(() => {
+        if (this.element) this.host?.style.setProperty('--viewer-toolbar-height', `${this.element.getBoundingClientRect().height}px`);
+      });
+      this.sizeObserver.observe(this.element, { box: 'border-box' });
+    } else {
+      this.host?.style.removeProperty('--viewer-toolbar-height');
+    }
+  };
   toggleMenu(name: 'tools' | 'actions') {
     this.openMenu = this.openMenu === name ? null : name;
     this.refresh();

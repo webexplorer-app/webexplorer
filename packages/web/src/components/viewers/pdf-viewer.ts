@@ -1,12 +1,37 @@
-import { html, css } from 'lit';
+import { html, css, nothing } from 'lit';
+import { live } from 'lit/directives/live.js';
 import { StyledLitElement } from '../styled-element';
 import { controlStyles, panelStyles, toolbarStyles } from '../component-styles';
 import { customElement, property, state } from 'lit/decorators.js';
 import { WebWorkerEngine } from '@unionpdf/engines';
 import {
   PdfApplicatinPluginKey,
+  PdfApplicationContext,
+  PdfApplicationMode,
+  PdfEditorTool,
+  MemoryPdfApplicationConfigurationProvider,
+  type PdfToolbarElement,
   type PdfApplicatinPluginConfiguration,
 } from '@unionpdf/webcomponents';
+import { hasEditingFeature, type EditingFeature } from '../../common/editing-features';
+import { persistEditedFile, protectUnsavedChanges, type SaveFileHandler } from '../../common/editing';
+import { t } from '../../common/Localization';
+
+const PDF_EDITING_FEATURES: Record<PdfEditorTool, EditingFeature> = {
+  [PdfEditorTool.Annotation]: 'annotation',
+  [PdfEditorTool.FillForm]: 'form',
+  [PdfEditorTool.Extract]: 'extract',
+  [PdfEditorTool.Stamp]: 'stamp',
+};
+
+function taskResult<T>(task: { wait: (resolve: (value: T) => void, reject: (error: unknown) => void) => unknown }) {
+  return new Promise<T>((resolve, reject) => task.wait(resolve, failure => {
+    const reason = typeof failure === 'object' && failure !== null && 'reason' in failure ? failure.reason : failure;
+    reject(reason instanceof Error ? reason : new Error(
+      typeof reason === 'object' && reason !== null && 'message' in reason && typeof reason.message === 'string'
+        ? reason.message : 'The PDF operation failed.', { cause: failure }));
+  }));
+}
 
 const SIDEBAR_PLUGIN_KEYS = [
   PdfApplicatinPluginKey.Thumbnails,
@@ -143,6 +168,11 @@ export class PdfViewer extends StyledLitElement {
       min-height: 0;
       overflow: hidden;
     }
+    .pdf-body > .ui-viewer-panel {
+      position: static;
+      height: max(0px, calc(100% - 2 * var(--ui-gap, 0.5rem)));
+      max-height: max(0px, calc(100% - 2 * var(--ui-gap, 0.5rem)));
+    }
     .pdf-sidebar {
       width: 240px;
       flex-shrink: 0;
@@ -161,6 +191,8 @@ export class PdfViewer extends StyledLitElement {
     pdf-toolbar {
       flex-shrink: 0;
     }
+    .save-status { padding: 0.5rem 1rem; margin: 0; }
+    .save-error { color: var(--error, #dc2626); }
     pdf-pages {
       display: block;
       width: 100%;
@@ -179,6 +211,15 @@ export class PdfViewer extends StyledLitElement {
 
   @property({ attribute: false })
   file: File | null = null;
+  @property({ attribute: false }) editingFeatures: readonly EditingFeature[] | null = null;
+  @property({ attribute: false }) saveFile: SaveFileHandler | null = null;
+  @state() private saving = false;
+  @state() private saveError = '';
+  @state() private saveNotice = '';
+  private configuration = new MemoryPdfApplicationConfigurationProvider();
+  private context: PdfApplicationContext | null = null;
+  private removeProtection: (() => void) | null = null;
+  private revision = 0;
 
   @state()
   private engine: WebWorkerEngine | null = null;
@@ -202,10 +243,21 @@ export class PdfViewer extends StyledLitElement {
   connectedCallback() {
     super.connectedCallback();
     this.initEngine();
+    this.addEventListener('click', this.handleEditingClick, true);
+    this.addEventListener('keydown', this.handleSaveShortcut, true);
+    this.removeProtection = protectUnsavedChanges(
+      () => !!this.saveFile && this.context?.editor.queryStatus() === 1, () => this.saving,
+    );
   }
 
   disconnectedCallback() {
     super.disconnectedCallback();
+    this.revision++;
+    this.removeProtection?.();
+    this.removeProtection = null;
+    this.addContext(null);
+    this.removeEventListener('click', this.handleEditingClick, true);
+    this.removeEventListener('keydown', this.handleSaveShortcut, true);
     this.destroyEngine();
   }
 
@@ -242,13 +294,167 @@ export class PdfViewer extends StyledLitElement {
     this.injectThemes();
   }
 
+  protected willUpdate(changes: Map<string, unknown>) {
+    if (changes.has('editingFeatures')) {
+      const plugins = this.configuration.get().plugins;
+      const enabled = Object.values(PDF_EDITING_FEATURES).some(feature => hasEditingFeature(this.editingFeatures, feature));
+      plugins[PdfApplicatinPluginKey.Editor] = { isEnabled: enabled,
+        isVisible: enabled && plugins[PdfApplicatinPluginKey.Editor].isVisible };
+      this.configuration.broadcast();
+    }
+  }
+
+  private addContext(context: PdfApplicationContext | null) {
+    if (context === this.context) return;
+    for (const key of ['mode', 'editorTool', 'editor', 'strings', 'doc']) this.context?.unsubscribe(key, this.enforceEditingPolicy);
+    this.context = context;
+    for (const key of ['mode', 'editorTool', 'editor', 'strings', 'doc']) context?.subscribe(key, this.enforceEditingPolicy);
+  }
+
+  private enforceEditingPolicy = () => {
+    const ctx = this.context;
+    if (!ctx) return;
+    if (ctx.mode === PdfApplicationMode.Edit && !hasEditingFeature(this.editingFeatures, PDF_EDITING_FEATURES[ctx.editor.tool])) {
+      const tool = [PdfEditorTool.Annotation, PdfEditorTool.FillForm, PdfEditorTool.Extract, PdfEditorTool.Stamp]
+        .find(tool => hasEditingFeature(this.editingFeatures, PDF_EDITING_FEATURES[tool]));
+      if (tool === undefined) ctx.hidePlugin(PdfApplicatinPluginKey.Editor);
+      else ctx.editor.setTool(tool);
+    }
+    const toolbar = this.renderRoot.querySelector('pdf-toolbar');
+    for (const button of toolbar?.shadowRoot?.querySelectorAll<HTMLButtonElement>('button[data-editor-tool]') ?? []) {
+      const feature = PDF_EDITING_FEATURES[Number(button.dataset.editorTool) as PdfEditorTool];
+      button.hidden = !feature || !hasEditingFeature(this.editingFeatures, feature);
+      if (button.hidden || this.saving) button.disabled = true;
+    }
+    for (const button of toolbar?.shadowRoot?.querySelectorAll<HTMLButtonElement>(
+      `button[data-plugin-key="${PdfApplicatinPluginKey.Editor}"], button[data-plugin-key="${PdfApplicatinPluginKey.Downloader}"]`,
+    ) ?? []) button.disabled = this.saving;
+  };
+
+  private handleEditingClick = (event: Event) => {
+    const button = event.composedPath().find(element => element instanceof HTMLButtonElement);
+    if (!(button instanceof HTMLButtonElement)) return;
+    const tool = button.dataset.editorTool;
+    const action = button.dataset.editorAction;
+    const extraction = button.dataset.action;
+    const download = button.dataset.pluginKey === String(PdfApplicatinPluginKey.Downloader);
+    if (this.saving || (tool !== undefined && !hasEditingFeature(this.editingFeatures, PDF_EDITING_FEATURES[Number(tool) as PdfEditorTool]))) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      return;
+    }
+    if (this.saveFile && (action === 'commit' || download || extraction === 'extract-pages' || extraction === 'extract-text')) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (extraction?.startsWith('extract-') && !hasEditingFeature(this.editingFeatures, 'extract')) return;
+      void this.saveWithHost(action === 'commit' ? 'commit' : extraction === 'extract-text' ? 'text' : extraction === 'extract-pages' ? 'pages' : 'copy');
+    }
+  };
+
+  private handleSaveShortcut = (event: KeyboardEvent) => {
+    if (!this.saveFile || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 's') return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (!this.saving && this.context?.mode === PdfApplicationMode.Edit && this.context.editor.queryStatus() === 1) {
+      void this.saveWithHost('commit');
+    }
+  };
+
+  private async saveWithHost(kind: 'commit' | 'copy' | 'pages' | 'text') {
+    const ctx = this.context;
+    const engine = ctx?.engine;
+    const doc = ctx?.doc;
+    const original = this.file;
+    const save = this.saveFile;
+    if (!ctx || !engine || !doc || !original || !save || this.saving) return;
+    const revision = this.revision;
+    const current = () => revision === this.revision && this.isConnected && this.context === ctx && ctx.doc === doc && this.file === original;
+    const indexes = [...this.renderRoot.querySelector('pdf-editor')?.shadowRoot?.querySelectorAll<HTMLInputElement>('input[type="checkbox"]') ?? []]
+      .flatMap((input, index) => input.checked && doc.pages[index] ? [doc.pages[index].index] : []);
+    if ((kind === 'pages' || kind === 'text') && !indexes.length) return;
+    this.saving = true;
+    this.saveError = this.saveNotice = '';
+    this.renderRoot.querySelector('pdf-toolbar')?.shadowRoot?.querySelector('[data-embed-save-error]')?.remove();
+    ctx.editor.isCommitting = true;
+    ctx.notify('editor');
+    let temporary: PdfApplicationContext | null = null;
+    let committedFile: { id: string; name: string; content: ArrayBuffer } | null = null;
+    try {
+      let result: File;
+      if (kind === 'pages' || kind === 'text') {
+        const bytes = kind === 'text' ? await taskResult(engine.extractText(doc, indexes)) : await taskResult(engine.extractPages(doc, indexes));
+        result = new File([bytes], `${doc.name.replace(/\.pdf$/i, '')}-extracted.${kind === 'text' ? 'txt' : 'pdf'}`,
+          { type: kind === 'text' ? 'text/plain' : 'application/pdf' });
+      } else {
+        let bytes = await taskResult(engine.saveAsCopy(doc));
+        if (kind === 'commit') {
+          // Commit only the clone: native commit consumes the operation stack before saving.
+          temporary = new PdfApplicationContext();
+          temporary.engine = engine;
+          temporary.doc = await taskResult(engine.openDocument({ id: crypto.randomUUID(), name: doc.name, content: bytes }, ctx.password));
+          for (const page of doc.pages) {
+            const targetPage = temporary.doc.pages.find(candidate => candidate.index === page.index);
+            if (!targetPage) throw new Error('The temporary PDF is missing a page.');
+            for (const operation of ctx.editor.queryByPageIndex(page.index)) {
+              temporary.editor.exec({ ...structuredClone(operation), page: targetPage });
+            }
+          }
+          await temporary.editor.commit();
+          bytes = await taskResult(engine.saveAsCopy(temporary.doc));
+        }
+        result = new File([bytes], doc.name || original.name, { type: 'application/pdf' });
+      }
+      if (!current()) return;
+      const notice = await persistEditedFile(result, this.renderRoot, save);
+      if (!current()) return;
+      this.saveNotice = notice;
+      if (kind === 'commit') {
+        committedFile = { id: crypto.randomUUID(), name: result.name, content: await result.arrayBuffer() };
+      }
+    } catch (error) {
+      if (current()) {
+        console.error('Failed to save PDF with host:', error);
+        const message = error instanceof Error ? error.message : String(error);
+        const warning = this.renderRoot.querySelector('pdf-toolbar')?.shadowRoot
+          ?.querySelector('[role="dialog"]:not([hidden])')?.firstElementChild;
+        if (warning) {
+          const alert = document.createElement('p');
+          alert.setAttribute('role', 'alert');
+          alert.dataset.embedSaveError = '';
+          alert.textContent = message;
+          warning.append(alert);
+        } else this.saveError = message;
+      }
+    } finally {
+      if (temporary?.doc) {
+        try { await taskResult(engine.closeDocument(temporary.doc)); }
+        catch (error) {
+          console.error('Failed to close temporary PDF:', error);
+          if (current()) this.saveError = t('editing-pdf-cleanup-error', 'Could not close the temporary PDF document.');
+        }
+      }
+      temporary?.destroy();
+      if (current()) {
+        this.saving = false;
+        ctx.editor.isCommitting = false;
+        ctx.notify('editor');
+        if (committedFile) {
+          this.pdfFile = committedFile;
+          ctx.hidePlugin(PdfApplicatinPluginKey.Editor);
+        }
+      }
+    }
+  }
+
   private injectThemes() {
     const root = this.shadowRoot;
     if (!root) return;
     const toolbar = root.querySelector('pdf-toolbar');
     if (toolbar) {
+      this.addContext((toolbar as PdfToolbarElement).ctx);
       injectThemeStyles(toolbar, THEME_OVERRIDE_TOOLBAR);
       this.syncToolbarButtons(toolbar);
+      this.enforceEditingPolicy();
     }
 
     const panels = root.querySelectorAll(
@@ -266,25 +472,32 @@ export class PdfViewer extends StyledLitElement {
   }
 
   private async loadFile() {
-    if (!this.file) return;
+    const file = this.file;
+    if (!file) return;
+    const revision = ++this.revision;
 
     this.loading = true;
     this.error = '';
     this.sidebarVisible = false;
     this.editorVisible = false;
+    this.saving = false;
+    this.saveError = this.saveNotice = '';
+    this.addContext(null);
 
     try {
-      const arrayBuffer = await this.file.arrayBuffer();
+      const arrayBuffer = await file.arrayBuffer();
+      if (revision !== this.revision || this.file !== file || !this.isConnected) return;
       this.pdfFile = {
         id: crypto.randomUUID(),
-        name: this.file.name,
+        name: file.name,
         content: arrayBuffer,
       };
     } catch (e) {
+      if (revision !== this.revision) return;
       console.error('Failed to read PDF file:', e);
       this.error = 'Failed to read PDF file';
     } finally {
-      this.loading = false;
+      if (revision === this.revision) this.loading = false;
     }
   }
 
@@ -325,13 +538,17 @@ export class PdfViewer extends StyledLitElement {
     return html`
       <div class="pdf-container">
         <pdf-application
-          .engine=${this.engine}
-          .file=${this.pdfFile}
+          .engine=${live(this.engine)}
+          .file=${live(this.pdfFile)}
           .password=${''}
+          .configProvider=${live(this.configuration)}
           @pdf-open-success=${this.onOpenSuccess}
           @pdf-open-failure=${this.onOpenFailure}
         >
           <pdf-toolbar @pdf-toolbar-plugins-change=${this.onPluginsChange}></pdf-toolbar>
+          ${this.saving ? html`<p class="save-status" role="status">${t('editing-host-saving', 'Waiting for the host to save the file...')}</p>` : nothing}
+          ${this.saveError ? html`<p class="save-status save-error" role="alert">${this.saveError}</p>` : nothing}
+          ${this.saveNotice ? html`<p class="save-status" role="status">${this.saveNotice}</p>` : nothing}
           <div class="pdf-body">
             <!-- Keep the editor beside pages so native keyboard shortcuts include the document. -->
             <pdf-editor class="ui-viewer-panel" ?hidden=${!this.editorVisible}></pdf-editor>

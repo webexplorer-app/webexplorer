@@ -44,7 +44,7 @@ export class PsdViewer extends LocalizedLitElement {
     .layer.hidden { color: var(--text-secondary, #777); opacity: 0.65; }
     .status { display: grid; place-items: center; min-height: 300px; padding: 2rem; color: var(--text-secondary, #666); }
     .error { color: var(--error, #dc2626); }
-    @media (max-width: 720px) { .layout { grid-template-columns: 1fr; } .sidebar { border-left: 0; border-top: 1px solid var(--border, #ddd); max-height: 300px; } }
+    @media (max-width: 720px) { .layout { grid-template-columns: 1fr; } .layout > .sidebar { position: static; max-height: 300px; } }
   `;
 
   @property({ attribute: false }) file: File | null = null;
@@ -101,7 +101,7 @@ export class PsdViewer extends LocalizedLitElement {
     return html`
       <div class="layout">
         <div class="preview"><img src=${this.previewUrl ?? ''} alt=${this.file?.name ?? 'PSD preview'}></div>
-        <aside class="sidebar">
+        <aside class="sidebar ui-sticky-panel">
           <div class="metadata">${this.width} × ${this.height} px · ${this.layers.length} ${t('layers', 'layers')}</div>
           <h2 class="ui-panel-header">${t('layers', 'Layers')}</h2>
           ${this.layers.map(layer => html`<div class="layer ${layer.hidden ? 'hidden' : ''}" style=${`padding-left: ${0.75 + layer.depth * 1.1}rem`} title=${layer.name}>${layer.hidden ? '○' : '●'} ${layer.name}</div>`)}

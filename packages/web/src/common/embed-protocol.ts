@@ -4,12 +4,14 @@ import {
   type EmbedStyleParameter,
   type EmbedStyles,
 } from './theme';
+import { EDITING_FEATURES_BY_VIEWER, isEditableViewer, type EmbedEditingConfiguration, type EditingFeature } from './editing-features';
 
 export const EMBED_PROTOCOL = 'webexplorer';
 export const EMBED_PROTOCOL_VERSION = 1;
 export const MAX_EMBED_FILE_SIZE = 200 * 1024 * 1024;
+export const EMBED_SAVE_TIMEOUT_MS = 60000;
 
-export type EmbedErrorCode = 'invalid-request' | 'invalid-file' | 'file-too-large';
+export type EmbedErrorCode = 'invalid-request' | 'invalid-file' | 'file-too-large' | 'editing-busy';
 
 export class EmbedRequestError extends Error {
   constructor(public readonly code: EmbedErrorCode, message: string) {
@@ -94,14 +96,17 @@ export function parseEmbedOpenFileRequest(value: unknown): { requestId: string; 
   return { requestId: value.requestId, file: new File([data], name, { type, lastModified }) };
 }
 
-export function parseEmbedConfigureRequest(value: unknown): { requestId: string; styles: EmbedStyles } {
+export function parseEmbedConfigureRequest(value: unknown): { requestId: string; styles: EmbedStyles; editing?: EmbedEditingConfiguration } {
   validateEnvelope(value, 'configure');
-  if (!isRecord(value.styles)) {
-    throw new EmbedRequestError('invalid-request', 'A styles object is required');
+  if (value.styles === undefined && value.editing === undefined) {
+    throw new EmbedRequestError('invalid-request', 'A styles or editing object is required');
+  }
+  if (value.styles !== undefined && (!isRecord(value.styles) || Array.isArray(value.styles))) {
+    throw new EmbedRequestError('invalid-request', 'styles must be an object');
   }
 
   const styles: EmbedStyles = {};
-  for (const [name, color] of Object.entries(value.styles)) {
+  for (const [name, color] of Object.entries(value.styles ?? {})) {
     if (!EMBED_STYLE_PARAMETERS.includes(name as EmbedStyleParameter)) {
       throw new EmbedRequestError('invalid-request', `Unsupported style: ${name}`);
     }
@@ -110,7 +115,46 @@ export function parseEmbedConfigureRequest(value: unknown): { requestId: string;
     }
     styles[name as EmbedStyleParameter] = color;
   }
-  return { requestId: value.requestId, styles };
+  return { requestId: value.requestId, styles, ...(value.editing === undefined ? {} : { editing: parseEditing(value.editing) }) };
+}
+
+function parseEditing(value: unknown): EmbedEditingConfiguration {
+  if (!isRecord(value) || Array.isArray(value) || typeof value.enabled !== 'boolean'
+    || Object.keys(value).some(key => key !== 'enabled' && key !== 'viewers')) {
+    throw new EmbedRequestError('invalid-request', 'editing must contain enabled (boolean) and optionally viewers');
+  }
+  if (value.viewers === undefined) return { enabled: value.enabled };
+  if (!isRecord(value.viewers) || Array.isArray(value.viewers)) throw new EmbedRequestError('invalid-request', 'editing.viewers must be an object');
+  const viewers: EmbedEditingConfiguration['viewers'] = {};
+  for (const [viewer, features] of Object.entries(value.viewers)) {
+    if (!isEditableViewer(viewer) || !Array.isArray(features) || new Set(features).size !== features.length) {
+      throw new EmbedRequestError('invalid-request', `Invalid editing feature list for ${viewer}`);
+    }
+    const supported: readonly string[] = EDITING_FEATURES_BY_VIEWER[viewer];
+    const validated: EditingFeature[] = [];
+    for (const feature of features) {
+      if (typeof feature !== 'string' || !supported.includes(feature)) {
+        throw new EmbedRequestError('invalid-request', `Unsupported editing feature ${String(feature)} for ${viewer}`);
+      }
+      validated.push(feature as EditingFeature);
+    }
+    viewers[viewer] = validated;
+  }
+  return { enabled: value.enabled, viewers };
+}
+
+export function parseEmbedSaveResult(value: unknown): { requestId: string; fileRequestId: string; ok: boolean; message?: string } {
+  validateEnvelope(value, 'save-result');
+  if (typeof value.fileRequestId !== 'string' || value.fileRequestId.length < 1 || value.fileRequestId.length > 100
+    || typeof value.ok !== 'boolean') {
+    throw new EmbedRequestError('invalid-request', 'save-result requires fileRequestId and ok (boolean)');
+  }
+  if (!value.ok && (!isRecord(value.error) || typeof value.error.message !== 'string'
+    || !value.error.message.trim() || value.error.message.length > 1000)) {
+    throw new EmbedRequestError('invalid-request', 'A failed save-result requires an error message (up to 1000 characters)');
+  }
+  return { requestId: value.requestId, fileRequestId: value.fileRequestId, ok: value.ok,
+    ...(!value.ok && isRecord(value.error) ? { message: String(value.error.message) } : {}) };
 }
 
 export function messageTypeFromMessage(value: unknown): string {

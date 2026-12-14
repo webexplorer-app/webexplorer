@@ -59,7 +59,7 @@ export class DicomViewer extends LocalizedLitElement {
     dd { margin: 0.15rem 0 0; overflow-wrap: anywhere; font-size: 0.875rem; }
     .status { display: grid; min-height: 320px; place-items: center; padding: 2rem; text-align: center; color: var(--text-secondary, #666); }
     .error { color: var(--error, #dc2626); }
-    @media (max-width: 760px) { .layout { grid-template-columns: 1fr; } .sidebar { max-height: 320px; border-top: 1px solid var(--border, #ddd); border-left: 0; } .canvas-wrap { min-height: 300px; } }
+    @media (max-width: 760px) { .layout { grid-template-columns: 1fr; } .layout > .sidebar { position: static; max-height: 320px; } .canvas-wrap { min-height: 300px; } }
   `;
 
   @property({ attribute: false }) file: File | null = null;
@@ -237,7 +237,7 @@ export class DicomViewer extends LocalizedLitElement {
           })}
           <div class="canvas-wrap"><canvas aria-label=${t('dicom-image', 'DICOM image')}></canvas></div>
         </section>
-        <aside class="sidebar">
+        <aside class="sidebar ui-sticky-panel">
           <h2 class="ui-panel-header">${t('dicom-metadata', 'DICOM metadata')}</h2>
           <dl>${this.metadata.map(item => html`<div class="metadata"><dt>${item.label}</dt><dd>${item.value}</dd></div>`)}</dl>
         </aside>

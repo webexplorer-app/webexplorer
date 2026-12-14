@@ -283,7 +283,7 @@ export class SqliteViewer extends LocalizedLitElement {
     return html`
       <div class="sqlite-viewer">
         <div class="sqlite-container">
-          <div class="table-list">
+          <div class="table-list ui-sticky-panel">
             <div class="table-list-header">${t('tables', 'Tables')} (${this.tables.length})</div>
             ${this.tables.map(table => html`
               <div 

@@ -4,7 +4,8 @@ import { LocalizedLitElement } from './localized-element';
 import { toolbarButton, viewerToolbar } from './viewer-toolbar';
 import { EditingExitController } from './editing-exit';
 import { t } from '../common/Localization';
-import { confirmDiscardChanges, downloadEditedFile, protectUnsavedChanges } from '../common/editing';
+import { confirmDiscardChanges, persistEditedFile, protectUnsavedChanges, type SaveFileHandler } from '../common/editing';
+import { hasEditingFeature, type EditingFeature } from '../common/editing-features';
 import { exportRaster, openRasterImage, renderRaster, type ImageOperation } from '../common/image-editing';
 
 @customElement('image-editor')
@@ -24,6 +25,8 @@ export class ImageEditor extends LocalizedLitElement {
   `;
 
   @property({ attribute: false }) file: File | null = null;
+  @property({ attribute: false }) editingFeatures: readonly EditingFeature[] | null = null;
+  @property({ attribute: false }) saveFile: SaveFileHandler | null = null;
   @state() private editing = false;
   @state() private started = false;
   @state() private busy = false;
@@ -56,7 +59,7 @@ export class ImageEditor extends LocalizedLitElement {
 
   connectedCallback() {
     super.connectedCallback();
-    this.removeProtection = protectUnsavedChanges(() => this.dirty);
+    this.removeProtection = protectUnsavedChanges(() => this.dirty, () => this.busy);
     this.addEventListener('keydown', this.shortcut);
     if (this.started || this.busy) void this.load();
   }
@@ -73,6 +76,7 @@ export class ImageEditor extends LocalizedLitElement {
   }
 
   protected willUpdate(changed: Map<string, unknown>) {
+    if (changed.has('editingFeatures') && this.panel && !hasEditingFeature(this.editingFeatures, this.panel)) this.closePanel();
     if (!changed.has('file')) return;
     this.exit.reset();
     this.revision++;
@@ -87,6 +91,7 @@ export class ImageEditor extends LocalizedLitElement {
   }
 
   private togglePanel(tool: 'resize' | 'crop', event: MouseEvent) {
+    if (this.busy || !hasEditingFeature(this.editingFeatures, tool)) return;
     if (this.panel === tool) {
       this.closePanel();
       return;
@@ -144,12 +149,13 @@ export class ImageEditor extends LocalizedLitElement {
   }
 
   private edit = async () => {
+    if (this.busy || !(['rotate', 'flip', 'resize', 'crop'] as const).some(feature => hasEditingFeature(this.editingFeatures, feature))) return;
     this.editing = true;
     if (!this.bitmap) await this.load();
   };
 
   private apply(operation: ImageOperation) {
-    if (this.busy || !this.bitmap || !this.canvas) return;
+    if (this.busy || !hasEditingFeature(this.editingFeatures, operation.kind) || !this.bitmap || !this.canvas) return;
     if ((operation.kind === 'resize' || (operation.kind === 'crop' && operation.x === 0 && operation.y === 0))
       && operation.width === this.canvas.width && operation.height === this.canvas.height) return;
     try {
@@ -228,11 +234,12 @@ export class ImageEditor extends LocalizedLitElement {
       const result = this.canvas && needsCanvas ? await exportRaster(this.canvas, file) : file;
       if (revision !== this.revision || this.file !== file || !this.isConnected) return false;
       if (download) {
-        downloadEditedFile(result, this.renderRoot);
+        const notice = await persistEditedFile(result, this.renderRoot, this.saveFile);
+        if (revision !== this.revision || this.file !== file || !this.isConnected) return false;
         this.baseline = this.history[this.index].slice();
         this.savedIndex = this.index;
         this.dirty = false;
-        this.notice = t('editing-download-started', 'Download started. The original file is unchanged.');
+        this.notice = notice;
       } else {
         this.dispatchEvent(new CustomEvent('source-preview', { detail: result, bubbles: true, composed: true }));
         this.editing = false;
@@ -255,7 +262,7 @@ export class ImageEditor extends LocalizedLitElement {
   };
 
   private numberInput(label: string, value: string, update: (value: string) => void, min = 1) {
-    return html`<label>${label}<input type="number" min=${min} step="1" .value=${value}
+    return html`<label>${label}<input class="ui-control" type="number" min=${min} step="1" .value=${value}
       ?disabled=${this.busy} @input=${(event: Event) => update((event.target as HTMLInputElement).value)}></label>`;
   }
 
@@ -264,14 +271,16 @@ export class ImageEditor extends LocalizedLitElement {
       ${viewerToolbar({
         exclusive: this.editing,
         tools: this.editing && this.started && this.canvas ? html`
-          ${toolbarButton(t('editing-image-rotate-left', 'Rotate left'), () => this.apply({ kind: 'rotate', direction: -1 }), { disabled: this.busy })}
-          ${toolbarButton(t('editing-image-rotate-right', 'Rotate right'), () => this.apply({ kind: 'rotate', direction: 1 }), { disabled: this.busy })}
-          ${toolbarButton(t('editing-image-flip-horizontal', 'Flip horizontally'), () => this.apply({ kind: 'flip', axis: 'horizontal' }), { disabled: this.busy })}
-          ${toolbarButton(t('editing-image-flip-vertical', 'Flip vertically'), () => this.apply({ kind: 'flip', axis: 'vertical' }), { disabled: this.busy })}
-          ${toolbarButton(t('editing-image-resize', 'Resize'), event => this.togglePanel('resize', event),
-            { disabled: this.busy, pressed: this.panel === 'resize' })}
-          ${toolbarButton(t('editing-image-crop', 'Crop'), event => this.togglePanel('crop', event),
-            { disabled: this.busy, pressed: this.panel === 'crop' })}
+          ${hasEditingFeature(this.editingFeatures, 'rotate') ? html`
+            ${toolbarButton(t('editing-image-rotate-left', 'Rotate left'), () => this.apply({ kind: 'rotate', direction: -1 }), { disabled: this.busy })}
+            ${toolbarButton(t('editing-image-rotate-right', 'Rotate right'), () => this.apply({ kind: 'rotate', direction: 1 }), { disabled: this.busy })}` : nothing}
+          ${hasEditingFeature(this.editingFeatures, 'flip') ? html`
+            ${toolbarButton(t('editing-image-flip-horizontal', 'Flip horizontally'), () => this.apply({ kind: 'flip', axis: 'horizontal' }), { disabled: this.busy })}
+            ${toolbarButton(t('editing-image-flip-vertical', 'Flip vertically'), () => this.apply({ kind: 'flip', axis: 'vertical' }), { disabled: this.busy })}` : nothing}
+          ${hasEditingFeature(this.editingFeatures, 'resize') ? toolbarButton(t('editing-image-resize', 'Resize'), event => this.togglePanel('resize', event),
+            { disabled: this.busy, pressed: this.panel === 'resize' }) : nothing}
+          ${hasEditingFeature(this.editingFeatures, 'crop') ? toolbarButton(t('editing-image-crop', 'Crop'), event => this.togglePanel('crop', event),
+            { disabled: this.busy, pressed: this.panel === 'crop' }) : nothing}
         ` : nothing,
         edit: this.editing && this.started ? html`
           ${toolbarButton(t('editing-undo', 'Undo'), () => this.moveHistory(-1), { disabled: this.busy || !this.bitmap || this.index === 0 })}
@@ -308,14 +317,14 @@ export class ImageEditor extends LocalizedLitElement {
                   <fieldset aria-label=${t('editing-image-resize', 'Resize')}>
                     ${this.numberInput(t('editing-image-width', 'Width'), this.width, value => this.width = value)}
                     ${this.numberInput(t('editing-image-height', 'Height'), this.height, value => this.height = value)}
-                    <button ?disabled=${this.busy} @click=${this.resize}>${t('editing-image-apply-resize', 'Apply resize')}</button>
+                    <button type="button" class="ui-control" ?disabled=${this.busy} @click=${this.resize}>${t('editing-image-apply-resize', 'Apply resize')}</button>
                   </fieldset>` : html`
                   <fieldset aria-label=${t('editing-image-crop', 'Crop')}>
                     ${this.numberInput('X', this.cropX, value => this.cropX = value, 0)}
                     ${this.numberInput('Y', this.cropY, value => this.cropY = value, 0)}
                     ${this.numberInput(t('editing-image-width', 'Width'), this.cropWidth, value => this.cropWidth = value)}
                     ${this.numberInput(t('editing-image-height', 'Height'), this.cropHeight, value => this.cropHeight = value)}
-                    <button ?disabled=${this.busy} @click=${this.crop}>${t('editing-image-apply-crop', 'Apply crop')}</button>
+                    <button type="button" class="ui-control" ?disabled=${this.busy} @click=${this.crop}>${t('editing-image-apply-crop', 'Apply crop')}</button>
                   </fieldset>`}
               </aside>` : nothing}
             <div class="ui-viewer-content"><div class="canvas">${this.canvas}</div></div>

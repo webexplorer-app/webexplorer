@@ -4,6 +4,22 @@ export function fileToolbar(page: Page) {
   return page.locator('file-viewer').first().getByRole('toolbar', { name: 'File viewer', exact: true }).first();
 }
 
+export async function expectPanelBoundary(panel: Locator, dark: boolean) {
+  await expect(panel).toHaveCSS('border', `1px solid ${dark ? 'rgb(85, 85, 85)' : 'rgb(187, 187, 187)'}`);
+  await expect(panel).toHaveCSS('border-radius', '6px');
+  await expect(panel).not.toHaveCSS('box-shadow', 'none');
+}
+
+export async function expectPanelSpacing(panel: Locator, toolbar: Locator) {
+  await expect.poll(async () => {
+    const [bounds, chrome] = await Promise.all([panel.boundingBox(), toolbar.boundingBox()]);
+    return Math.abs(bounds!.y - chrome!.y - chrome!.height - 8);
+  }).toBeLessThan(1);
+  await expect.poll(() => panel.evaluate(element =>
+    element.ownerDocument.defaultView!.innerHeight - element.getBoundingClientRect().bottom,
+  )).toBeGreaterThanOrEqual(7.5);
+}
+
 export async function expectFlushToolbar(page: Page, toolbar = fileToolbar(page)) {
   const [bounds, header, width] = await Promise.all([
     toolbar.boundingBox(),

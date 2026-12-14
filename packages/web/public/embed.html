@@ -88,7 +88,24 @@
   const statusText = document.querySelector('#status');
   const pending = new Set();
 
-  window.addEventListener('message', event =&gt; {
+  const configureRequest = crypto.randomUUID();
+  function persistFile(file, key) {
+    return new Promise((resolve, reject) =&gt; {
+      const request = indexedDB.open('webexplorer-edits', 1);
+      request.onupgradeneeded = () =&gt; request.result.createObjectStore('files');
+      request.onerror = () =&gt; reject(request.error);
+      request.onblocked = () =&gt; reject(new Error('Edited-file storage is blocked'));
+      request.onsuccess = () =&gt; {
+        const db = request.result;
+        const transaction = db.transaction('files', 'readwrite');
+        transaction.objectStore('files').put(file, key);
+        transaction.oncomplete = () =&gt; { db.close(); resolve(); };
+        transaction.onabort = () =&gt; { db.close(); reject(transaction.error); };
+      };
+    });
+  }
+
+  window.addEventListener('message', async event =&gt; {
     if (event.source !== iframe.contentWindow ||
         event.origin !== viewerUrl.origin) return;
     const message = event.data;
@@ -96,8 +113,30 @@
         message.version !== 1) return;
 
     if (message.type === 'ready') {
-      input.disabled = false;
-      statusText.textContent = 'Viewer ready';
+      iframe.contentWindow.postMessage({
+        protocol: 'webexplorer', version: 1, type: 'configure',
+        requestId: configureRequest, editing: { enabled: true },
+      }, viewerUrl.origin);
+    } else if (message.type === 'configure-result' &amp;&amp;
+               message.requestId === configureRequest) {
+      input.disabled = !message.ok;
+      statusText.textContent = message.ok ? 'Viewer ready' : message.error.message;
+    } else if (message.type === 'save-request') {
+      const response = {
+        protocol: 'webexplorer', version: 1, type: 'save-result',
+        requestId: message.requestId, fileRequestId: message.fileRequestId,
+      };
+      try {
+        await persistFile(message.file, message.fileRequestId);
+        iframe.contentWindow.postMessage({ ...response, ok: true }, viewerUrl.origin);
+        statusText.textContent = `Saved edited file: ${message.file.name}`;
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        iframe.contentWindow.postMessage({
+          ...response, ok: false, error: { message: detail },
+        }, viewerUrl.origin);
+        statusText.textContent = `Save failed: ${detail}`;
+      }
     } else if (message.type === 'open-file-result' &amp;&amp;
                pending.delete(message.requestId)) {
       statusText.textContent = message.ok
@@ -125,8 +164,12 @@
   document.querySelector('#viewer').append(iframe);
 &lt;/script&gt;</code></pre>
       <p>Production hosts should implement their own readiness/request timeout and show connection
-        failures. There is no protocol timeout or automatic retry. If the iframe reloads,
+        failures. Open/configure requests have no protocol timeout or automatic retry. If the iframe reloads,
         wait for a new <code>ready</code> and resend the file if appropriate.</p>
+      <p>This example explicitly enables editing and saves edited copies in the host's
+        IndexedDB <code>webexplorer-edits</code>, in the <code>files</code> store keyed by
+        the open-file request ID. Replace <code>persistFile</code> with your own persistence
+        service and acknowledge only after it succeeds. Without opt-in, embeds remain read-only.</p>
     </section>
     <section id="messages">
       <h2>3. Message contract and lifecycle</h2>
@@ -154,7 +197,17 @@
       'accent', 'background', 'backgroundAlt', 'surface', 'surfaceHover',
       'border', 'borderStrong', 'text', 'textSecondary',
       'codeBackground', 'codeText'
-    ]
+    ],
+    editing: {
+      defaultEnabled: false,
+      viewers: {
+        flow: ['source', 'flow-visual'],
+        image: ['source', 'rotate', 'flip', 'resize', 'crop'],
+        pdf: ['annotation', 'form', 'extract', 'stamp']
+        // Other viewer IDs and feature lists are included in the actual message.
+      }
+    },
+    saving: { mode: 'host', timeoutMs: 60000 }
   }
 }</code></pre>
       <p><code>ready</code> has no <code>requestId</code>. It indicates the message listener
@@ -232,7 +285,7 @@ iframe.contentWindow.postMessage({
   requestId: 'colors-1',
   styles: { accent: '#0066cc', background: '#ffffff', text: '#222222' }
 }</code></pre>
-      <p><code>styles</code> is required. Supported keys are the <code>capabilities.styles</code>
+      <p>Supply <code>styles</code>, <code>editing</code>, or both. Supported style keys are the <code>capabilities.styles</code>
         values listed above. Every value must be a six-digit <code>#RRGGBB</code> color
         (case insensitive). Unknown keys or invalid values reject the entire request without
         applying changes. An empty object is a valid no-op. Unspecified styles retain their
@@ -243,11 +296,106 @@ iframe.contentWindow.postMessage({
       <pre><code>{
   protocol: 'webexplorer', version: 1, type: 'configure-result',
   requestId: 'colors-1',
-  ok: true
+  ok: true,
+  editing: { enabled: false }
 }</code></pre>
+      <h3>Editing permissions</h3>
+      <pre><code>iframe.contentWindow.postMessage({
+  protocol: 'webexplorer', version: 1, type: 'configure',
+  requestId: 'editing-1',
+  editing: {
+    enabled: true,
+    viewers: {
+      flow: ['source', 'flow-visual'],
+      tree: ['json'],
+      image: ['resize', 'crop'],
+      pdf: ['annotation', 'form']
+    }
+  }
+}, viewerUrl.origin);</code></pre>
+      <ul>
+        <li>Embedded editing is disabled by default. <code>{ enabled: true }</code> enables
+          all supported editing features; <code>{ enabled: false }</code> disables editing.</li>
+        <li>If <code>viewers</code> is supplied, it is a complete allowlist: omitted viewers
+          and empty arrays have no editing permissions. Viewer IDs and valid feature names
+          are advertised in <code>ready.capabilities.editing.viewers</code>. Unknown IDs,
+          inappropriate features, duplicates, and malformed values reject the whole configuration.</li>
+        <li>Features: <code>source</code> (UTF-8 sources or WAT), <code>json</code> (JSON fields),
+          <code>notebook</code> (notebook cells), <code>flow-visual</code> (structured Flow graph),
+          <code>cells</code> (CSV/XLSX/SQLite), <code>bytes</code> (hex/binary),
+          image <code>rotate</code>/<code>flip</code>/<code>resize</code>/<code>crop</code>,
+          WAV <code>trim</code>, PDF <code>annotation</code>/<code>form</code>/<code>extract</code>/<code>stamp</code>.</li>
+        <li>Format restrictions and existing editor limits still apply (for example PNG/JPEG
+          transforms, WAV trimming, and 5 MiB source editing). Permissions cannot make an unsupported
+          format editable. JSON fields require JSON-compatible files.</li>
+        <li>Changing editing permissions while edits are dirty, initializing, or saving fails with
+          <code>editing-busy</code>, without applying colors or permissions. Finish saving or explicitly
+          discard first. Styles-only updates remain allowed. A successful editing configuration
+          replaces the previous policy and persists across file replacements.</li>
+        <li>Standalone viewing retains existing editing and Save As downloads. These permissions
+          control viewer UI, not a security sandbox for untrusted same-origin JavaScript.</li>
+        <li>Permissions and host saves apply to the opened file, not embedded child files.
+          Archive entries and clipboard subfiles remain read-only in embeds: saving them would
+          require rebuilding their containing file. Open a child directly to edit it.</li>
+      </ul>
+      <h3>Viewer &rarr; host: <code>editing-capabilities</code></h3>
+      <pre><code>{
+  protocol: 'webexplorer', version: 1, type: 'editing-capabilities',
+  fileRequestId: 'file-1', viewer: 'flow',
+  supported: ['source', 'flow-visual'],
+  enabled: ['flow-visual']
+}</code></pre>
+      <p>Sent after viewer selection or editing policy changes for the current file.
+        <code>supported</code> describes format-dependent features; <code>enabled</code> applies
+        the host policy. This is not a parse/render-success notification. Correlate
+        <code>fileRequestId</code> with the accepted <code>open-file</code>.</p>
+    </section>
+    <section id="saving">
+      <h2>6. Saving edited files</h2>
+      <h3>Viewer &rarr; host: <code>save-request</code></h3>
+      <pre><code>{
+  protocol: 'webexplorer', version: 1, type: 'save-request',
+  requestId: 'unique-save-id',
+  fileRequestId: 'file-1',
+  viewer: 'flow',
+  file: editedFile // Structured-cloned File, not JSON or a transfer-list item.
+}</code></pre>
+      <p>Save As, the save shortcut, or the unsaved Exit dialog sends this request instead
+        of downloading locally. Native PDF Commit also follows this handshake, including
+        pending annotations and form edits. PDF Save As in read mode sends the current copy;
+        PDF extraction sends the extracted PDF/text without clearing document edits.
+        Names and MIME types can change with conversions (for example JPEG transforms export PNG).
+        The original input File remains unchanged.</p>
+      <h3>Host &rarr; viewer: <code>save-result</code></h3>
+      <pre><code>{
+  protocol: 'webexplorer', version: 1, type: 'save-result',
+  requestId: 'unique-save-id', fileRequestId: 'file-1', ok: true
+}
+// On persistence failure:
+{
+  protocol: 'webexplorer', version: 1, type: 'save-result',
+  requestId: 'unique-save-id', fileRequestId: 'file-1', ok: false,
+  error: { message: 'Could not write the edited file.' }
+}</code></pre>
+      <ul>
+        <li>Acknowledge only after the host has persisted the File. Success establishes the new
+          saved baseline. PDF Commit exits edit mode only after success.</li>
+        <li>One save can be pending at a time. Save/edit actions are busy while awaiting the host;
+          file replacement and editing-policy changes are rejected with <code>editing-busy</code>.</li>
+        <li>The viewer waits <strong>60 seconds</strong>. Failure or timeout displays an error and
+          retains the draft, dirty state, and undo history. There is no automatic download or retry;
+          the user can retry, receiving a new save ID. The Exit dialog stays open on failure.</li>
+        <li>Both IDs must match the current pending save. Duplicate, unknown, stale, and late
+          acknowledgments are ignored. Wrong origin/source messages are ignored.
+          Malformed trusted save acknowledgments produce <code>save-result-rejected</code> with
+          <code>invalid-request</code>, without clearing the pending save.</li>
+        <li>Failed acknowledgments require a nonempty <code>error.message</code> of at most 1,000
+          characters. Edited output is limited to 200 MiB. Disconnecting cancels the pending
+          acknowledgment; reloading loses unsaved in-memory edits.</li>
+      </ul>
     </section>
     <section id="errors">
-      <h2>6. Errors and limitations</h2>
+      <h2>7. Errors and limitations</h2>
       <pre><code>{
   protocol: 'webexplorer', version: 1, type: 'open-file-result',
   requestId: 'file-3',
@@ -260,15 +408,17 @@ iframe.contentWindow.postMessage({
           that could not be processed.</li>
         <li><code>invalid-file</code>: invalid file name, MIME type, or file data.</li>
         <li><code>file-too-large</code>: payload exceeds the size limit.</li>
+        <li><code>editing-busy</code>: editing-policy changes or file replacement would interrupt edits or a pending save.</li>
       </ul>
-      <p>For <code>configure</code>, failures use <code>configure-result</code>. Other
+      <p>For <code>configure</code>, failures use <code>configure-result</code>;
+        malformed <code>save-result</code> uses <code>save-result-rejected</code>. Other
         rejected messages from the trusted parent use <code>open-file-result</code>,
         including unsupported types. Invalid or absent request IDs are echoed as an empty
         string or truncated to 100 characters. Error messages are human-readable and may
         change; branch on <code>error.code</code>, not message text.</p>
       <p>PostMessage serialization/transfer failures occur in the sending browser and
         cannot receive a protocol response. Version 1 has no URL-fetch, close-file,
-        export/download-result, progress, resize, or render-status messages.
+        download-completion, progress, resize, or render-status messages.
         File data is passed to the viewer in the browser; this protocol does not upload
         it to a server. Some formats can still request external resources, such as map
         tiles or referenced assets, so embedding is not a network-isolation guarantee.</p>

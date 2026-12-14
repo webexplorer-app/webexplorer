@@ -1,0 +1,57 @@
+// Flow v1: a declarative AI research job. Opening this file does not run it.
+flow 1;
+entry Research;
+
+workflow Summarize(text) {
+  task summary = "ai.summarize"({text: text}) retry 1 backoff 250 timeout 30000;
+  yield summary;
+}
+
+workflow Research(topic, sources) {
+  sequence research {
+    let query = topic ?? "workflow design";
+    task search = "ai.search"({query: query}) timeout 30000;
+    yield search;
+  }
+
+  parallel checks {
+    branch evidence {
+      call summary = Summarize({text: research.text});
+      yield summary;
+    }
+    branch safety {
+      task review = "ai.review"({text: research.text, strict: true});
+      yield review;
+    }
+  }
+
+  if decision (checks.safety.approved == true) {
+    for reports (item in sources) limit 100 {
+      call report = Summarize({text: item});
+      yield report;
+    }
+    yield reports;
+  } else {
+    yield [];
+  }
+
+  while polling (state = {ready: false}; !state.ready) limit 3 {
+    task status = "job.status"({topic: topic}) timeout 10000;
+    yield status;
+  }
+
+  try delivery {
+    task send = "report.publish"({reports: decision, ready: polling.ready})
+      retry 2 backoff 500 timeout 20000;
+    yield {ok: true, value: send};
+  } catch (error) {
+    task notify = "ai.explain_error"({message: error.message});
+    yield {ok: false, value: notify};
+  }
+
+  yield {checks: checks, reports: decision, delivery: delivery};
+}
+
+workflow Empty() {
+  yield null;
+}

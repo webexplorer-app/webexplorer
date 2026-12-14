@@ -4,7 +4,8 @@ import { LocalizedLitElement } from './localized-element';
 import { toolbarButton, viewerToolbar } from './viewer-toolbar';
 import { EditingExitController } from './editing-exit';
 import { t } from '../common/Localization';
-import { confirmDiscardChanges, downloadEditedFile, protectUnsavedChanges } from '../common/editing';
+import { confirmDiscardChanges, persistEditedFile, protectUnsavedChanges, type SaveFileHandler } from '../common/editing';
+import { hasEditingFeature, type EditingFeature } from '../common/editing-features';
 import { openWav, type WavDocument } from '../common/wav-editing';
 
 @customElement('audio-editor')
@@ -19,6 +20,8 @@ export class AudioEditor extends LocalizedLitElement {
     input, button { color: var(--text, #222); background: var(--background, #fff); }
   `;
   @property({ attribute: false }) file: File | null = null;
+  @property({ attribute: false }) editingFeatures: readonly EditingFeature[] | null = null;
+  @property({ attribute: false }) saveFile: SaveFileHandler | null = null;
   @state() private editing = false;
   @state() private started = false;
   @state() private busy = false;
@@ -44,7 +47,7 @@ export class AudioEditor extends LocalizedLitElement {
 
   connectedCallback() {
     super.connectedCallback();
-    this.removeProtection = protectUnsavedChanges(() => this.dirty);
+    this.removeProtection = protectUnsavedChanges(() => this.dirty, () => this.busy);
     this.addEventListener('keydown', this.shortcut);
     if (this.started || this.busy) void this.load(this.history[this.index] ?? this.file);
   }
@@ -92,12 +95,13 @@ export class AudioEditor extends LocalizedLitElement {
   }
 
   private edit = async () => {
+    if (this.busy || !hasEditingFeature(this.editingFeatures, 'trim')) return;
     this.editing = true;
     if (!this.document) await this.load(this.history[this.index] ?? this.file);
   };
 
   private apply = async () => {
-    if (this.busy || !this.document) return;
+    if (this.busy || !hasEditingFeature(this.editingFeatures, 'trim') || !this.document) return;
     const start = Number(this.start);
     const end = Number(this.end);
     try {
@@ -118,7 +122,7 @@ export class AudioEditor extends LocalizedLitElement {
 
   private async moveHistory(offset: number) {
     const index = this.index + offset;
-    if (this.busy || index < 0 || index >= this.history.length) return;
+    if (this.busy || !hasEditingFeature(this.editingFeatures, 'trim') || index < 0 || index >= this.history.length) return;
     if (!await this.load(this.history[index])) return;
     this.index = index;
     this.dirty = this.index !== this.savedIndex;
@@ -144,18 +148,23 @@ export class AudioEditor extends LocalizedLitElement {
     return true;
   };
 
-  private save = () => {
-    if (this.busy || !this.dirty || !this.document) return false;
+  private save = async () => {
+    if (this.busy || !hasEditingFeature(this.editingFeatures, 'trim') || !this.dirty || !this.document) return false;
+    const revision = this.revision;
+    const file = this.history[this.index];
+    const index = this.index;
+    this.busy = !!this.saveFile;
     try {
-      const file = this.history[this.index];
-      downloadEditedFile(file, this.renderRoot);
+      const notice = await persistEditedFile(file, this.renderRoot, this.saveFile);
+      if (revision !== this.revision || !this.isConnected || this.history[this.index] !== file || this.index !== index) return false;
       this.baseline = file;
       this.savedIndex = this.index;
       this.dirty = false;
       this.error = '';
-      this.notice = t('editing-download-started', 'Download started. The original file is unchanged.');
+      this.notice = notice;
       return true;
-    } catch (error) { this.error = error instanceof Error ? error.message : String(error); return false; }
+    } catch (error) { if (revision === this.revision) this.error = error instanceof Error ? error.message : String(error); return false; }
+    finally { if (revision === this.revision) this.busy = false; }
   };
 
   private shortcut = (event: KeyboardEvent) => {

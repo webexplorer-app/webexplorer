@@ -66,6 +66,7 @@ export class ArchiveViewer extends StyledLitElement {
 
   @property({ attribute: false })
   file: File | null = null;
+  @property({ attribute: false }) embedded = false;
 
   @state()
   private entries: ArchiveEntry[] = [];
@@ -235,7 +236,7 @@ export class ArchiveViewer extends StyledLitElement {
           <div class="archive-file-viewer">
             <div class="archive-file-content">
               ${this.extractedFile ? html`
-                <file-viewer .file=${this.extractedFile}></file-viewer>
+                <file-viewer .file=${this.extractedFile} .embeddedChild=${this.embedded}></file-viewer>
               ` : html`
                 <p class="archive-error-message">Failed to extract file.</p>
               `}

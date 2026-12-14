@@ -288,7 +288,7 @@ export class PowerPointViewer extends LocalizedLitElement {
         })}
         
         <div class="slide-container">
-          <div class="slide-list">
+          <div class="slide-list ui-sticky-panel">
             ${this.slides.map((s, i) => html`
               <div 
                 class="slide-thumbnail ${i === this.currentSlide ? 'active' : ''}"

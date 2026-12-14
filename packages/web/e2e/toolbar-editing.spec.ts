@@ -2,6 +2,85 @@ import { test, expect } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { enterEditing, expectFlushToolbar, fileToolbar, leaveEditing, openToolbarMenu } from './editing-helpers';
 
+for (const width of [1280, 375]) {
+  test(`shared toolbar stays below the resizing header while scrolling at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 720 });
+    await page.goto('/');
+    await page.waitForLoadState('networkidle');
+    await page.locator('file-picker input[type="file"]').setInputFiles({
+      name: 'long.md', mimeType: '', buffer: Buffer.from('# Long document\n\n' + 'A paragraph.\n\n'.repeat(150)),
+    });
+    const toolbar = fileToolbar(page);
+    await toolbar.getByRole('combobox', { name: 'View mode', exact: true }).selectOption('preview');
+    await expect(page.locator('markdown-viewer .markdown-container')).toContainText('Long document', { timeout: 15000 });
+    await page.evaluate(() => window.scrollTo(0, 500));
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(400);
+    await expectFlushToolbar(page, toolbar);
+    await page.locator('viewer-page page-header').evaluate(element => {
+      (element as HTMLElement).style.paddingBlock = '20px';
+    });
+    await expect.poll(async () => {
+      const bounds = await toolbar.boundingBox();
+      const header = await page.locator('viewer-page page-header').boundingBox();
+      return Math.abs(bounds!.y - header!.y - header!.height);
+    }).toBeLessThan(1);
+    await page.setViewportSize({ width: width === 1280 ? 375 : 1280, height: 720 });
+    await expectFlushToolbar(page, toolbar);
+    await openToolbarMenu(toolbar, 'Actions');
+    const edit = toolbar.getByRole('button', { name: 'Edit', exact: true });
+    await expect(edit).toBeVisible();
+    const menuBounds = await edit.boundingBox();
+    expect(menuBounds!.y).toBeGreaterThanOrEqual((await toolbar.boundingBox())!.y);
+    await edit.click();
+    await openToolbarMenu(toolbar, 'Actions');
+    await expect(toolbar.getByRole('button', { name: 'Exit', exact: true })).toBeVisible();
+    await expectFlushToolbar(page, toolbar);
+  });
+}
+
+test('Markdown preview panel fits a short viewport and scrolls independently', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 400 });
+  await page.goto('/');
+  await page.waitForLoadState('networkidle');
+  await page.locator('file-picker input[type="file"]').setInputFiles({
+    name: 'long.md', mimeType: '', buffer: Buffer.from('# Long preview\n\n' + 'A paragraph.\n\n'.repeat(150)),
+  });
+  const toolbar = fileToolbar(page);
+  await toolbar.getByRole('button', { name: 'Preview panel', exact: true }).click();
+  const panel = page.getByRole('complementary', { name: 'Preview', exact: true });
+  await expect(panel).toBeVisible();
+  await expect.poll(() => panel.evaluate(element => element.getBoundingClientRect().bottom)).toBeLessThanOrEqual(401);
+  await panel.hover();
+  await page.mouse.wheel(0, 200);
+  await expect.poll(() => panel.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  await panel.evaluate(element => { element.scrollTop = 0; });
+  await panel.getByRole('button', { name: 'Close panel', exact: true }).click();
+  await expect(panel).toHaveCount(0);
+});
+
+test('Flow visual editor toolbar remains usable over the scrolling canvas', async ({ page }) => {
+  await page.goto('/');
+  await page.waitForLoadState('networkidle');
+  await page.locator('file-picker input[type="file"]').setInputFiles({
+    name: 'long.flow', mimeType: '', buffer: Buffer.from(`flow 1;
+entry Main;
+workflow Main() {
+${Array.from({ length: 30 }, (_, index) => `  let value${index} = ${index};`).join('\n')}
+  yield null;
+}`),
+  });
+  const session = page.locator('file-viewer > source-editor').first();
+  await enterEditing(session);
+  await expect(page.locator('flow-editor .diagram svg')).toBeVisible({ timeout: 15000 });
+  await page.evaluate(() => window.scrollTo(0, 400));
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(300);
+  const toolbar = fileToolbar(page);
+  await expectFlushToolbar(page, toolbar);
+  await toolbar.getByRole('button', { name: 'Exit', exact: true }).click();
+  await expect(toolbar.getByRole('button', { name: 'Edit', exact: true })).toBeVisible();
+});
+
 for (const [name, tag, contents] of [
   ['source.md', 'source-editor', '# Original'],
   ['source.json', 'source-editor', '{"value":"original"}'],

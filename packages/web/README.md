@@ -29,6 +29,9 @@ document buttons or inputs. PDF's nested shadow roots adopt the same styles.
 The `--ui-*` tokens in `src/theme.css` define spacing, sizing, typography, and
 radii. Colors use the existing theme variables, including embed palettes.
 Controls share active, disabled, hover, and keyboard-focus states.
+Use `ui-control` on application-owned side-panel buttons and form controls so
+they match toolbar controls. Keep compact close/collapse sizing, and do not
+apply chrome styles to buttons inside rendered document content.
 PDF mode marks `file-viewer` with `fill-viewport`: the page layout fills the
 viewport below the header (or the entire iframe in embed mode), while PDF pages
 scroll inside the viewer. Other viewers keep their natural-height layout.
@@ -70,6 +73,20 @@ without a specific need; PDF retains its library-managed center navigation.
 Viewer pages have no outer content padding; toolbars span the available width
 directly below the page header. Keep internal button padding and document-specific
 content spacing, but do not add margins around a toolbar.
+The shared toolbar container stays sticky below the measured page header while
+the document scrolls (at the top of the iframe in embeds). Keep it outside
+document scroll containers so menus remain unclipped; PDF keeps its existing
+viewport layout and internal page scrolling.
+Side panels use `ui-viewer-panel` (or `ui-sticky-panel` for existing navigation
+panels) to stick below the measured header and toolbar, with viewport-bounded
+internal scrolling. Flow's collapsed pane rails stay accessible too. Panels
+that stack above/below the document on narrow screens retain normal positioning
+so they cannot cover the canvas.
+Shared side panels and collapsed rails have a complete `--border-strong` outline,
+`--ui-radius` corners, and a subtle `--shadow-sm` elevation in both themes.
+They reserve `--ui-gap` (8px by default) below the toolbar and above the viewport
+bottom, including when sticky or shown in PDF's fixed-height layout.
+Keep these shared boundaries instead of adding viewer-specific dividers.
 Empty groups are omitted. Use view for
 display-only toggles (including code prettification), tools for search, filters,
 zoom, or rendering settings, and actions for separate operations such as opening
@@ -190,6 +207,22 @@ component also uses the shared session when explicitly selected.
 Inputs are limited to 5 MiB, with no truncation; Save As preserves the original
 length, filename, MIME type and every unmodified byte. Empty files have no writable
 cells. Byte editing loads independently of workbook/database editing libraries.
+
+## Flow workflow files
+
+Open `.flow` files as structured workflow diagrams, exact source text, or
+versioned compiled JSON plans. Flow v1 supports serial and parallel composition,
+expressions, if/else, bounded for/while loops, retries, timeouts, error handlers
+and reusable workflows. Editing defaults to **Visual editor**; **Edit source**
+(CodeMirror) remains available in the mode dropdown. Both share one draft and
+undo history. The left node palette supports drag-and-drop or click/keyboard
+insertion into the center canvas; selected-node properties appear on the right.
+The panes stack on narrow screens. Visual nodes open property side panels and support
+adding/removing/reordering steps and parallel branches. Edits validate the plan
+before acceptance and before Save As or Exit.
+No workflows, AI tools or expressions are executed. See the
+[Flow language and plan specification](./docs/flow.md) and
+[complete example](./e2e/fixtures/test.flow).
 
 ## Static image editing
 
@@ -386,6 +419,43 @@ document.body.append(iframe);
 ```
 
 Install the message listener before appending the iframe so the immediate `ready` message is not missed. Always use exact origins for both the query parameter and `postMessage` target; do not use `*`.
+
+### Editing and host saving
+
+Embedded editing is **disabled by default**. Enable it after `ready` with
+`configure.editing`; standalone editing and downloads are unchanged:
+
+```js
+iframe.contentWindow.postMessage({
+  protocol: 'webexplorer', version: 1, type: 'configure', requestId: 'editing-1',
+  editing: {
+    enabled: true,
+    viewers: { flow: ['source', 'flow-visual'], image: ['resize', 'crop'], pdf: ['annotation', 'form'] },
+  },
+}, viewerOrigin);
+```
+
+Omit `viewers` to enable every supported editor. When present it is a complete
+allowlist: omitted viewers are read-only. `ready.capabilities.editing.viewers`
+lists valid viewer IDs/features; `editing-capabilities` reports the current
+file's supported and enabled features, correlated by `fileRequestId`.
+
+Save As, save shortcuts, dirty Exit saves, and native PDF Commit send
+`save-request` with the edited structured-cloned `File`, a unique `requestId`,
+the original open request's `fileRequestId`, and `viewer`. Hosts must persist
+the file and reply with `save-result` carrying both IDs and `ok: true`, or
+`ok: false, error: { message: '...' }`. No local download or automatic retry
+occurs in embeds. Failure or a 60-second timeout retains dirty state and undo
+history. PDF edits are exported from a temporary document and applied to the
+displayed document only after host success; PDF extraction also uses host saving.
+Original input Files are never modified.
+Archive entries and clipboard subfiles are read-only in embeds; open a child
+directly to edit/save it rather than implicitly replacing its containing file.
+
+Editing-policy changes while dirty/busy, and file replacement during a pending
+save, fail with `editing-busy` instead of silently losing changes. Styles-only
+configuration still works. See [the integration specification](./public/embed.html)
+for message schemas and a runnable host-persistence example.
 
 ### Appearance
 

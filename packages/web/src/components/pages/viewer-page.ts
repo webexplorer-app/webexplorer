@@ -1,8 +1,11 @@
 import { html, css } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
+import { ref } from 'lit/directives/ref.js';
 import { t } from '../../common/Localization';
 import '../page-layout';
 import { LocalizedLitElement } from '../localized-element';
+import type { EmbedEditingConfiguration } from '../../common/editing-features';
+import type { EmbedSaveFileHandler } from '../../common/editing';
 
 @customElement('viewer-page')
 export class ViewerPage extends LocalizedLitElement {
@@ -69,9 +72,24 @@ export class ViewerPage extends LocalizedLitElement {
 
   @property({ type: Boolean })
   embedMode = false;
+  @property({ attribute: false }) editingConfiguration: EmbedEditingConfiguration | null = null;
+  @property({ attribute: false }) saveFile: EmbedSaveFileHandler | null = null;
 
   @state()
   private fillViewport = false;
+
+  private headerObserver: ResizeObserver | null = null;
+  private observeHeader = (header?: Element) => {
+    this.headerObserver?.disconnect();
+    this.headerObserver = null;
+    this.style.setProperty('--viewer-toolbar-top', '0px');
+    if (header) {
+      this.headerObserver = new ResizeObserver(() => {
+        this.style.setProperty('--viewer-toolbar-top', `${header.getBoundingClientRect().height}px`);
+      });
+      this.headerObserver.observe(header, { box: 'border-box' });
+    }
+  };
 
   connectedCallback() {
     super.connectedCallback();
@@ -102,12 +120,13 @@ export class ViewerPage extends LocalizedLitElement {
     }
 
     if (this.embedMode) {
-      return html`<div class="embed-viewer"><file-viewer .file=${this.file} .darkMode=${this.darkMode}></file-viewer></div>`;
+      return html`<div class="embed-viewer"><file-viewer .file=${this.file} .darkMode=${this.darkMode}
+        .editingConfiguration=${this.editingConfiguration} .saveFile=${this.saveFile}></file-viewer></div>`;
     }
 
     return html`
       <page-layout className="page--viewer" ?fill-viewport=${this.fillViewport}>
-        <page-header>
+        <page-header ${ref(this.observeHeader)}>
           <page-toolbar>
             <button slot="left" class="back-button" @click=${this.handleBackClick}>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">

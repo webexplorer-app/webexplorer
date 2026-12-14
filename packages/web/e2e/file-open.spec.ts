@@ -1,5 +1,5 @@
 import { test, expect, Page } from '@playwright/test';
-import { expectFlushToolbar, fileToolbar, openToolbarMenu } from './editing-helpers';
+import { expectFlushToolbar, expectPanelBoundary, expectPanelSpacing, fileToolbar, openToolbarMenu } from './editing-helpers';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { readFile } from 'node:fs/promises';
@@ -342,6 +342,8 @@ test.describe('Unified component styling', () => {
         await openToolbarMenu(toolbar, 'Tools');
         await toggle.click();
         await expect(panel).toBeVisible();
+        await expectPanelBoundary(panel, dark);
+        await expectPanelSpacing(panel, toolbar);
         await openToolbarMenu(toolbar, 'Tools');
         await expect(toggle).toHaveAttribute('aria-pressed', 'true');
         if (width === 375) await page.keyboard.press('Escape');
@@ -417,6 +419,8 @@ test.describe('File Opening - Documents', () => {
         await expect(toolbar.getByRole('button', { name: 'Save As', exact: true })).toHaveCount(0);
         await expect(toolbar.getByRole('button', { name: 'Preview', exact: true })).toHaveCount(0);
         await expect(panel).toBeVisible();
+        await expectPanelBoundary(page.locator('pdf-viewer pdf-editor'), dark);
+        await expectPanelSpacing(page.locator('pdf-viewer pdf-editor'), toolbar);
         const main = page.locator('pdf-viewer .pdf-main');
         const editorBounds = await page.locator('pdf-viewer pdf-editor').boundingBox();
         const mainBounds = await main.boundingBox();
@@ -611,6 +615,8 @@ test.describe('File Opening - Documents', () => {
 
     await toolbar.getByRole('button', { name: 'Thumbnails', exact: true }).click();
     await expect(sidebar).toBeVisible();
+    await expectPanelBoundary(sidebar, false);
+    await expectPanelSpacing(sidebar, toolbar);
     await expect(viewer.locator('pdf-thumbnails .pdf__thumbnails__panel')).toBeVisible();
     expect((await main.boundingBox())!.width).toBeLessThan(fullWidth);
 

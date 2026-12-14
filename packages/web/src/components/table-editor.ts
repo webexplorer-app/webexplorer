@@ -4,7 +4,8 @@ import { LocalizedLitElement } from './localized-element';
 import { toolbarButton, viewerToolbar } from './viewer-toolbar';
 import { EditingExitController } from './editing-exit';
 import { t } from '../common/Localization';
-import { confirmDiscardChanges, downloadEditedFile, MAX_EDIT_BYTES, protectUnsavedChanges } from '../common/editing';
+import { confirmDiscardChanges, persistEditedFile, MAX_EDIT_BYTES, protectUnsavedChanges, type SaveFileHandler } from '../common/editing';
+import { hasEditingFeature, type EditingFeature } from '../common/editing-features';
 import type { CellKind, EditableGrid, TableDocument } from '../common/table-editing';
 
 @customElement('table-editor')
@@ -26,6 +27,8 @@ export class TableEditor extends LocalizedLitElement {
 
   @property({ attribute: false }) file: File | null = null;
   @property() format = 'csv';
+  @property({ attribute: false }) editingFeatures: readonly EditingFeature[] | null = null;
+  @property({ attribute: false }) saveFile: SaveFileHandler | null = null;
   @state() private editing = false;
   @state() private started = false;
   @state() private busy = false;
@@ -53,7 +56,7 @@ export class TableEditor extends LocalizedLitElement {
 
   connectedCallback() {
     super.connectedCallback();
-    this.removeProtection = protectUnsavedChanges(() => this.dirty);
+    this.removeProtection = protectUnsavedChanges(() => this.dirty, () => this.busy);
     this.addEventListener('keydown', this.shortcut);
     if (this.started || this.busy) void this.load(this.history[this.index] ?? this.file);
   }
@@ -127,13 +130,17 @@ export class TableEditor extends LocalizedLitElement {
   }
 
   private edit = async () => {
+    if (this.busy || !this.canEdit()) return;
     this.editing = true;
     if (!this.document) await this.load(this.history[this.index] ?? this.file);
   };
+  private canEdit() {
+    return hasEditingFeature(this.editingFeatures, ['hex', 'binary'].includes(this.format) ? 'bytes' : 'cells');
+  }
 
   private async updateCell(row: number, column: number, kind: CellKind, text: string) {
     const current = this.grid?.rows[row - (this.grid.rowOffset ?? 0)]?.[column];
-    if (this.busy || !current?.editable) return false;
+    if (this.busy || !this.canEdit() || !current?.editable) return false;
     if (current.kind === kind && current.text === text) {
       this.pending = null;
       this.dirty = this.index !== this.savedIndex;
@@ -193,7 +200,7 @@ export class TableEditor extends LocalizedLitElement {
   private async moveHistory(offset: number) {
     if (this.pending && !await this.updateCell(this.pending.row, this.pending.column, this.pending.kind, this.pending.text)) return;
     const index = this.index + offset;
-    if (this.busy || index < 0 || index >= this.history.length) return;
+    if (this.busy || !this.canEdit() || index < 0 || index >= this.history.length) return;
     if (!await this.load(this.history[index])) return;
     this.index = index;
     this.dirty = this.index !== this.savedIndex;
@@ -221,20 +228,25 @@ export class TableEditor extends LocalizedLitElement {
   };
 
   private save = async () => {
-    if (this.busy || !this.dirty || !this.started) return false;
+    if (this.busy || !this.canEdit() || !this.dirty || !this.started) return false;
     if (this.pending && !await this.updateCell(this.pending.row, this.pending.column, this.pending.kind, this.pending.text)) return false;
     if (!this.isConnected) return false;
     if (!this.dirty) return true;
+    const revision = this.revision;
+    const file = this.history[this.index];
+    const index = this.index;
+    this.busy = !!this.saveFile;
     try {
-      const file = this.history[this.index];
-      downloadEditedFile(file, this.renderRoot);
+      const notice = await persistEditedFile(file, this.renderRoot, this.saveFile);
+      if (revision !== this.revision || !this.isConnected || this.history[this.index] !== file || this.index !== index) return false;
       this.baseline = file;
       this.savedIndex = this.index;
       this.dirty = false;
       this.error = '';
-      this.notice = t('editing-download-started', 'Download started. The original file is unchanged.');
+      this.notice = notice;
       return true;
-    } catch (error) { this.error = error instanceof Error ? error.message : String(error); return false; }
+    } catch (error) { if (revision === this.revision) this.error = error instanceof Error ? error.message : String(error); return false; }
+    finally { if (revision === this.revision) this.busy = false; }
   };
 
   private async selectTable(event: Event) {
@@ -250,6 +262,7 @@ export class TableEditor extends LocalizedLitElement {
   }
 
   private inputCell(row: number, column: number, kind: CellKind, text: string) {
+    if (this.busy || !this.canEdit()) return;
     const current = this.grid?.rows[row - (this.grid.rowOffset ?? 0)]?.[column];
     this.pending = current?.text === text && current.kind === kind ? null : { row, column, kind, text };
     this.dirty = this.index !== this.savedIndex || this.pending !== null;
@@ -308,7 +321,7 @@ export class TableEditor extends LocalizedLitElement {
           ${toolbarButton(t('editing-discard', 'Discard changes'), () => this.discard(), { disabled: this.busy || !this.dirty })}
         ` : nothing,
         actions: !this.editing ? toolbarButton(t('toolbar-edit', 'Edit'), this.edit, { disabled: this.busy }) : html`
-          ${this.started ? toolbarButton(t('editing-save-as', 'Save As'), this.save, { disabled: this.busy || !this.dirty }) : nothing}
+          ${this.started ? toolbarButton(t('editing-save-as', 'Save As'), this.save, { disabled: this.busy || !this.dirty, preserveFocus: true }) : nothing}
           ${toolbarButton(t('editing-exit', 'Exit'), this.exit.request, { disabled: this.busy, preserveFocus: true })}
         `,
         info: this.started ? html`<span>${this.dirty ? t('editing-unsaved', 'Unsaved changes') : t('editing-unchanged', 'No unsaved changes')}</span>` : nothing,

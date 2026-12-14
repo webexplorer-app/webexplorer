@@ -4,6 +4,8 @@ import { customElement, property, state } from 'lit/decorators.js';
 import { detectMimeType, mimeType } from '../common/file';
 import { getFileTypeByMime, getFileTypeByExtension } from '../common/supported-types';
 import type { SupportedFormat } from './viewers/three-viewer';
+import { allowedEditingFeatures, supportsJsonEditing, type EmbedEditingConfiguration, type EditingFeature } from '../common/editing-features';
+import type { EmbedSaveFileHandler, SaveFileHandler } from '../common/editing';
 
 // Import viewer components that are always loaded (small/common)
 import './viewers/image-viewer';
@@ -14,6 +16,7 @@ import './viewers/default-viewer';
 
 // Lazy load function map - explicit imports for Vite code splitting
 const VIEWER_LOADERS: Record<string, () => Promise<unknown>> = {
+  'flow-viewer': () => import('./viewers/flow-viewer'),
   'pdf-viewer': () => import('./viewers/pdf-viewer'),
   'word-viewer': () => import('./viewers/word-viewer'),
   'naodoc-viewer': () => import('./viewers/naodoc-viewer'),
@@ -83,6 +86,9 @@ export class FileViewer extends StyledLitElement {
 
   @property({ type: Boolean })
   darkMode = false;
+  @property({ attribute: false }) editingConfiguration: EmbedEditingConfiguration | null = null;
+  @property({ attribute: false }) saveFile: EmbedSaveFileHandler | null = null;
+  @property({ attribute: false }) embeddedChild = false;
 
   @state()
   private viewerLoaded = false;
@@ -94,7 +100,7 @@ export class FileViewer extends StyledLitElement {
   private previewFile: File | null = null;
 
   private supportsSourceEditing() {
-    return ['code', 'tree', 'markdown', 'naodoc', 'mermaid', 'graphviz', 'plantuml',
+    return ['flow', 'code', 'tree', 'markdown', 'naodoc', 'mermaid', 'graphviz', 'plantuml',
       'vega', 'geojson', 'drawio', 'excalidraw', 'tiledmap', 'config', 'subtitle',
       'ical', 'log', 'diff', 'url', 'clipboard', 'notebook', 'mbox', 'rtf', 'wasm'].includes(this.viewerType)
       || (this.viewerType === 'email' && ['eml', 'mht', 'mhtml'].includes(this.file?.name.split('.').pop()?.toLowerCase() ?? ''))
@@ -115,6 +121,36 @@ export class FileViewer extends StyledLitElement {
   private supportsAudioEditing() {
     return this.viewerType === 'audio' && (/\.wav$/i.test(this.file?.name ?? '')
       || ['audio/wav', 'audio/x-wav', 'audio/wave'].includes(this.file?.type ?? ''));
+  }
+
+  private supportedEditingFeatures(): EditingFeature[] {
+    if (this.viewerType === 'pdf') return ['annotation', 'form', 'extract', 'stamp'];
+    if (this.supportsRasterEditing()) return ['rotate', 'flip', 'resize', 'crop'];
+    if (this.supportsAudioEditing()) return ['trim'];
+    if (this.supportsTableEditing()) return [['hex', 'binary'].includes(this.viewerType) ? 'bytes' : 'cells'];
+    if (!this.supportsSourceEditing()) return [];
+    return ['source', ...(supportsJsonEditing(this.viewerType, this.file) ? ['json' as const] : []),
+      ...(this.viewerType === 'notebook' ? ['notebook' as const] : []),
+      ...(this.viewerType === 'flow' ? ['flow-visual' as const] : [])];
+  }
+
+  private get editingFeatures() {
+    if (this.embeddedChild) return [];
+    return allowedEditingFeatures(this.viewerType, this.supportedEditingFeatures(), this.editingConfiguration);
+  }
+
+  private get fileSaver(): SaveFileHandler | null {
+    if (this.embeddedChild) return () => Promise.reject(new Error('Embedded nested files are read-only. Open the file directly to save it.'));
+    const { saveFile, file } = this;
+    const viewer = this.viewerType;
+    return saveFile && file ? edited => saveFile(edited, file, viewer) : null;
+  }
+
+  private publishEditingCapabilities(changes: Map<string, unknown>) {
+    if (this.file && this.viewerLoaded && ['file', 'viewerType', 'viewerLoaded', 'editingConfiguration'].some(key => changes.has(key))) {
+      this.dispatchEvent(new CustomEvent('editing-capabilities', { bubbles: true, composed: true,
+        detail: { file: this.file, viewer: this.viewerType, supported: this.supportedEditingFeatures(), enabled: this.editingFeatures } }));
+    }
   }
 
   connectedCallback() {
@@ -165,6 +201,7 @@ export class FileViewer extends StyledLitElement {
   }
 
   updated(changedProperties: Map<string, unknown>) {
+    this.publishEditingCapabilities(changedProperties);
     if (changedProperties.has('viewerType')) {
       const fillViewport = this.viewerType === 'pdf';
       this.toggleAttribute('fill-viewport', fillViewport);
@@ -306,26 +343,31 @@ export class FileViewer extends StyledLitElement {
       return html`<loading-spinner></loading-spinner>`;
     }
 
+    if (!this.editingFeatures.length) return this.renderViewer(this.previewFile ?? this.file);
     if (this.supportsTableEditing()) return html`
       <table-editor .file=${this.file} .format=${this.viewerType}
+        .editingFeatures=${this.editingFeatures} .saveFile=${this.fileSaver}
         @source-preview=${(event: CustomEvent<{ file: File }>) => { event.stopPropagation(); this.previewFile = event.detail.file; }}>
         ${this.renderViewer(this.previewFile ?? this.file)}
       </table-editor>
     `;
     if (this.supportsRasterEditing()) return html`
       <image-editor .file=${this.file}
+        .editingFeatures=${this.editingFeatures} .saveFile=${this.fileSaver}
         @source-preview=${(event: CustomEvent<File>) => { event.stopPropagation(); this.previewFile = event.detail; }}>
         ${this.renderViewer(this.previewFile ?? this.file)}
       </image-editor>
     `;
     if (this.supportsAudioEditing()) return html`
       <audio-editor .file=${this.file}
+        .editingFeatures=${this.editingFeatures} .saveFile=${this.fileSaver}
         @source-preview=${(event: CustomEvent<File>) => { event.stopPropagation(); this.previewFile = event.detail; }}>
         ${this.renderViewer(this.previewFile ?? this.file)}
       </audio-editor>
     `;
     if (this.supportsSourceEditing()) return html`
-      <source-editor .file=${this.file} .format=${this.viewerType}
+      <source-editor .file=${this.file} .format=${this.viewerType} .darkMode=${this.darkMode}
+        .editingFeatures=${this.editingFeatures} .saveFile=${this.fileSaver}
         @source-preview=${(event: CustomEvent<File>) => {
           event.stopPropagation();
           this.previewFile = event.detail;
@@ -338,8 +380,10 @@ export class FileViewer extends StyledLitElement {
 
   private renderViewer(file: File) {
     switch (this.viewerType) {
+      case 'flow':
+        return html`<flow-viewer .file=${file} .darkMode=${this.darkMode}></flow-viewer>`;
       case 'pdf':
-        return html`<pdf-viewer .file=${file}></pdf-viewer>`;
+        return html`<pdf-viewer .file=${file} .editingFeatures=${this.editingFeatures} .saveFile=${this.fileSaver}></pdf-viewer>`;
       case 'word':
         return html`<word-viewer .file=${file}></word-viewer>`;
       case 'naodoc':
@@ -359,7 +403,7 @@ export class FileViewer extends StyledLitElement {
       case 'mobi':
         return html`<mobi-viewer .file=${file}></mobi-viewer>`;
       case 'archive':
-        return html`<archive-viewer .file=${file}></archive-viewer>`;
+        return html`<archive-viewer .file=${file} .embedded=${this.embeddedChild || this.editingConfiguration !== null}></archive-viewer>`;
       case 'three':
         return html`<three-viewer .file=${file} .format=${this.getThreeFormat()}></three-viewer>`;
       case 'tab':
@@ -421,7 +465,7 @@ export class FileViewer extends StyledLitElement {
       case 'fiddler':
         return html`<fiddler-viewer .file=${file}></fiddler-viewer>`;
       case 'clipboard':
-        return html`<clipboard-viewer .file=${file}></clipboard-viewer>`;
+        return html`<clipboard-viewer .file=${file} .embedded=${this.embeddedChild || this.editingConfiguration !== null}></clipboard-viewer>`;
       case 'url':
         return html`<url-viewer .file=${file}></url-viewer>`;
       case 'mermaid':

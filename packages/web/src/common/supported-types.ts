@@ -30,6 +30,16 @@ export interface SupportedFileType {
  * All supported file types
  */
 export const SUPPORTED_FILE_TYPES: SupportedFileType[] = [
+  {
+    id: 'flow',
+    nameKey: 'flow-file',
+    defaultName: 'Flow Workflow',
+    extensions: ['flow'],
+    mimeTypes: ['application/vnd.webexplorer.flow'],
+    viewer: 'flow-viewer',
+    lazyLoad: true,
+    category: 'code',
+  },
   // Documents
   {
     id: 'naodoc',

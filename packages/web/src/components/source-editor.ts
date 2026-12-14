@@ -13,9 +13,10 @@ import { toolbarButton, toolbarSelect, viewerToolbar } from './viewer-toolbar';
 import { EditingExitController } from './editing-exit';
 import { t } from '../common/Localization';
 import { parseNaoDocument } from '../common/naodoc';
-import { confirmDiscardChanges, downloadEditedFile, MAX_EDIT_BYTES, protectUnsavedChanges } from '../common/editing';
-
-const JSON_FORMATS = new Set(['naodoc', 'vega', 'geojson', 'excalidraw', 'notebook', 'clipboard']);
+import { compileFlow } from '../common/flow';
+import { flowLanguage } from './flow-language';
+import { confirmDiscardChanges, persistEditedFile, MAX_EDIT_BYTES, protectUnsavedChanges, type SaveFileHandler } from '../common/editing';
+import { hasEditingFeature, JSON_EDITING_FORMATS as JSON_FORMATS, supportsJsonEditing, type EditingFeature } from '../common/editing-features';
 
 @customElement('source-editor')
 export class SourceEditor extends LocalizedLitElement {
@@ -33,6 +34,9 @@ export class SourceEditor extends LocalizedLitElement {
 
   @property({ attribute: false }) file: File | null = null;
   @property() format = 'code';
+  @property({ type: Boolean }) darkMode = false;
+  @property({ attribute: false }) editingFeatures: readonly EditingFeature[] | null = null;
+  @property({ attribute: false }) saveFile: SaveFileHandler | null = null;
   @state() private editing = false;
   @state() private started = false;
   @state() private loading = false;
@@ -41,7 +45,7 @@ export class SourceEditor extends LocalizedLitElement {
   @state() private canRedo = false;
   @state() private error = '';
   @state() private notice = '';
-  @state() private structuredMode: 'notebook' | 'json' | null = null;
+  @state() private structuredMode: 'notebook' | 'json' | 'flow' | null = null;
   private editor: EditorView | null = null;
   private retainedState: EditorState | null = null;
   private baseline = '';
@@ -49,6 +53,7 @@ export class SourceEditor extends LocalizedLitElement {
   private draft = '';
   private separator = '\n';
   private revision = 0;
+  private modeRevision = 0;
   private removeProtection: (() => void) | null = null;
   private exit = new EditingExitController(this, {
     dirty: () => this.dirty,
@@ -60,15 +65,16 @@ export class SourceEditor extends LocalizedLitElement {
 
   connectedCallback() {
     super.connectedCallback();
-    this.removeProtection = protectUnsavedChanges(() => this.dirty);
+    this.removeProtection = protectUnsavedChanges(() => this.dirty, () => this.loading);
     this.addEventListener('keydown', this.structuredShortcut);
-    if (this.started) void this.restoreEditor();
-    else if (this.loading) void this.edit();
+    if (this.started) { this.loading = false; void this.restoreEditor(); }
+    else if (this.loading) { this.loading = false; void this.enterEditing(); }
   }
 
   disconnectedCallback() {
     super.disconnectedCallback();
     this.revision++;
+    this.modeRevision++;
     this.retainedState = this.editor?.state ?? this.retainedState;
     this.editor?.destroy();
     this.editor = null;
@@ -89,11 +95,14 @@ export class SourceEditor extends LocalizedLitElement {
       this.editing = this.started = this.loading = this.dirty = this.canUndo = this.canRedo = false;
       this.error = this.notice = '';
       this.structuredMode = null;
+    } else if (changed.has('editingFeatures') && this.editing && !this.canEditMode(this.structuredMode)) {
+      void this.enterEditing();
     }
   }
 
   private language(): Extension[] {
     const extension = this.file?.name.split('.').pop()?.toLowerCase();
+    if (this.format === 'flow') return [flowLanguage];
     if (JSON_FORMATS.has(this.format) || ['json', 'tmj', 'gltf'].includes(extension ?? '')) return [json()];
     if (this.format === 'drawio' || ['xml', 'svg', 'tmx'].includes(extension ?? '')) return [xml()];
     if (this.format === 'markdown') return [markdown()];
@@ -108,6 +117,8 @@ export class SourceEditor extends LocalizedLitElement {
       doc: this.draft,
       extensions: [
         basicSetup, ...this.language(), EditorState.lineSeparator.of(this.separator),
+        EditorState.transactionFilter.of(transaction => transaction.docChanged
+          && (this.loading || !this.canEditMode(this.structuredMode)) ? [] : transaction),
         EditorView.contentAttributes.of({ 'aria-label': t('editing-source', 'Source editor') }),
         EditorView.updateListener.of(update => {
           if (update.docChanged) {
@@ -149,12 +160,20 @@ export class SourceEditor extends LocalizedLitElement {
     } catch (error) { this.reportError(error); }
   }
 
-  private async edit() {
+  private canEditMode(mode: 'notebook' | 'json' | 'flow' | null) {
+    return hasEditingFeature(this.editingFeatures, mode === 'flow' ? 'flow-visual' : mode ?? 'source')
+      && (mode !== 'flow' || this.format === 'flow') && (mode !== 'notebook' || this.format === 'notebook')
+      && (mode !== 'json' || supportsJsonEditing(this.format, this.file));
+  }
+
+  private async edit(mode: 'notebook' | 'json' | 'flow' | null = null) {
+    if (this.loading || !this.canEditMode(mode)) return;
+    this.modeRevision++;
     this.structuredMode = null;
     this.editing = true;
     if (this.started) {
       await this.updateComplete;
-      this.editor?.focus();
+      if (!mode) this.editor?.focus();
       return;
     }
     const file = this.file;
@@ -180,7 +199,7 @@ export class SourceEditor extends LocalizedLitElement {
       await this.updateComplete;
       if (revision !== this.revision) return;
       this.mountEditor(this.editorState());
-      this.editor?.focus();
+      if (!mode) this.editor?.focus();
     } catch (error) {
       if (revision !== this.revision) return;
       console.error('Failed to open source editor:', error);
@@ -190,21 +209,25 @@ export class SourceEditor extends LocalizedLitElement {
     }
   }
 
-  private async editStructured(mode: 'notebook' | 'json') {
+  private async editStructured(mode: 'notebook' | 'json' | 'flow') {
+    if (this.loading || !this.canEditMode(mode)) return;
     const file = this.file;
-    await this.edit();
-    if (this.loading || !this.started || this.file !== file || !this.isConnected) return;
+    const entering = this.edit(mode);
+    const modeRevision = this.modeRevision;
+    await entering;
+    if (modeRevision !== this.modeRevision || this.loading || !this.started || this.file !== file || !this.isConnected) return;
     const revision = this.revision;
     try {
       if (mode === 'notebook') await import('./notebook-editor');
+      else if (mode === 'flow') await import('./flow-editor');
       else await import('./json-editor');
-      if (revision !== this.revision || this.file !== file || !this.isConnected) return;
+      if (modeRevision !== this.modeRevision || revision !== this.revision || this.file !== file || !this.isConnected || !this.canEditMode(mode)) return;
       this.structuredMode = mode;
     } catch (error) { this.reportError(error); }
   }
 
   private structuredShortcut = (event: KeyboardEvent) => {
-    if (!this.editing || !this.structuredMode || !(event.ctrlKey || event.metaKey)) return;
+    if (!this.editing || !this.structuredMode || !this.canEditMode(this.structuredMode) || !(event.ctrlKey || event.metaKey)) return;
     const key = event.key.toLowerCase();
     if (!['s', 'z', 'y'].includes(key)) return;
     event.preventDefault();
@@ -219,20 +242,23 @@ export class SourceEditor extends LocalizedLitElement {
 
   private structuredChange(event: CustomEvent<string>) {
     event.stopPropagation();
-    if (!this.editor || this.loading) return;
+    if (!this.editor || this.loading || !this.structuredMode || !this.canEditMode(this.structuredMode)) return;
     this.editor.dispatch({
       changes: { from: 0, to: this.editor.state.doc.length, insert: event.detail },
-      annotations: this.structuredMode === 'json' ? isolateHistory.of('full') : [],
+      annotations: this.structuredMode === 'json' || this.structuredMode === 'flow' ? isolateHistory.of('full') : [],
     });
   }
 
   private supportsJsonFields() {
-    return JSON_FORMATS.has(this.format) || ['json', 'tmj', 'gltf'].includes(this.file?.name.split('.').pop()?.toLowerCase() ?? '');
+    return this.canEditMode('json');
   }
 
   private enterEditing() {
-    if (this.structuredMode) return this.editStructured(this.structuredMode);
-    return this.edit();
+    if (!this.started && this.format === 'flow' && this.canEditMode('flow')) return this.editStructured('flow');
+    if (this.structuredMode && this.canEditMode(this.structuredMode)) return this.editStructured(this.structuredMode);
+    if (this.canEditMode(null)) return this.edit();
+    const mode = (['json', 'notebook', 'flow'] as const).find(mode => this.canEditMode(mode));
+    if (mode) return this.editStructured(mode);
   }
 
   private validate() {
@@ -241,7 +267,9 @@ export class SourceEditor extends LocalizedLitElement {
     }
     const source = this.draft.replace(/^\uFEFF/, '');
     const extension = this.file?.name.split('.').pop()?.toLowerCase();
-    if (JSON_FORMATS.has(this.format) || ['json', 'tmj', 'gltf'].includes(extension ?? '')) {
+    if (this.format === 'flow') {
+      compileFlow(source);
+    } else if (JSON_FORMATS.has(this.format) || ['json', 'tmj', 'gltf'].includes(extension ?? '')) {
       const data: unknown = JSON.parse(source);
       if (this.format === 'naodoc') parseNaoDocument(data);
     } else if (this.format === 'drawio' || ['xml', 'svg', 'tmx'].includes(extension ?? '')) {
@@ -288,21 +316,27 @@ export class SourceEditor extends LocalizedLitElement {
   }
 
   private async save() {
-    if (!this.started || this.loading || !this.dirty) return false;
+    if (!this.started || this.loading || !this.dirty || !this.canEditMode(this.structuredMode)) return false;
     if (this.format === 'wasm') {
       return this.publishWasm(true);
     }
+    const revision = this.revision;
+    const original = this.file;
+    const draft = this.draft;
+    this.loading = !!this.saveFile;
     try {
       this.validate();
       const file = this.draftFile();
-      downloadEditedFile(file, this.renderRoot);
-      this.baseline = this.draft;
+      const notice = await persistEditedFile(file, this.renderRoot, this.saveFile);
+      if (revision !== this.revision || this.file !== original || this.draft !== draft || !this.isConnected) return false;
+      this.baseline = draft;
       this.dirty = false;
       this.error = '';
-      this.notice = t('editing-download-started', 'Download started. The original file is unchanged.');
+      this.notice = notice;
       if (!this.editing) this.publishPreview(file);
       return true;
-    } catch (error) { this.reportError(error); return false; }
+    } catch (error) { if (revision === this.revision) this.reportError(error); return false; }
+    finally { if (revision === this.revision) this.loading = false; }
   }
 
   private async publishWasm(download: boolean) {
@@ -316,10 +350,11 @@ export class SourceEditor extends LocalizedLitElement {
       const file = await (await import('../common/wasm-editing')).compileWasm(draft, original);
       if (revision !== this.revision || this.file !== original || this.draft !== draft || !this.isConnected) return false;
       if (download) {
-        downloadEditedFile(file, this.renderRoot);
+        const notice = await persistEditedFile(file, this.renderRoot, this.saveFile);
+        if (revision !== this.revision || this.file !== original || this.draft !== draft || !this.isConnected) return false;
         this.baseline = draft;
         this.dirty = false;
-        this.notice = t('editing-download-started', 'Download started. The original file is unchanged.');
+        this.notice = notice;
         if (!this.editing) this.publishPreview(file);
       } else {
         this.publishPreview(file);
@@ -349,12 +384,13 @@ export class SourceEditor extends LocalizedLitElement {
     return html`
       ${viewerToolbar({
         exclusive: this.editing,
-        view: this.editing && (this.supportsJsonFields() || this.format === 'notebook') ? toolbarSelect(
+        view: this.editing && (this.supportsJsonFields() || this.format === 'notebook' || this.format === 'flow') ? toolbarSelect(
           t('editing-mode', 'Editing mode'), this.structuredMode ?? 'source', [
-            { value: 'source', label: t('editing-edit', 'Edit source') },
-            ...(this.format === 'notebook' ? [{ value: 'notebook', label: t('editing-notebook', 'Edit notebook cells') }] : []),
+            ...(this.canEditMode(null) ? [{ value: 'source', label: t('editing-edit', 'Edit source') }] : []),
+            ...(this.canEditMode('notebook') ? [{ value: 'notebook', label: t('editing-notebook', 'Edit notebook cells') }] : []),
             ...(this.supportsJsonFields() ? [{ value: 'json', label: t('editing-json-fields', 'Edit JSON fields') }] : []),
-          ], mode => mode === 'source' ? this.edit() : mode === 'json' || mode === 'notebook' ? this.editStructured(mode) : undefined,
+            ...(this.canEditMode('flow') ? [{ value: 'flow', label: t('flow-visual', 'Visual editor') }] : []),
+          ], mode => mode === 'source' ? this.edit() : mode === 'json' || mode === 'notebook' || mode === 'flow' ? this.editStructured(mode) : undefined,
           this.loading,
         ) : nothing,
         edit: this.editing ? html`
@@ -364,7 +400,8 @@ export class SourceEditor extends LocalizedLitElement {
             ${toolbarButton(t('editing-discard', 'Discard changes'), () => this.discard(), { disabled: this.loading || !this.dirty })}
           ` : nothing}
         ` : nothing,
-        actions: !this.editing ? toolbarButton(t('toolbar-edit', 'Edit'), () => this.enterEditing(), { disabled: this.loading }) : html`
+        actions: !this.editing ? ([null, 'json', 'notebook', 'flow'] as const).some(mode => this.canEditMode(mode))
+          ? toolbarButton(t('toolbar-edit', 'Edit'), () => this.enterEditing(), { disabled: this.loading }) : nothing : html`
           ${this.started ? toolbarButton(t('editing-save-as', 'Save As'), () => this.save(), { disabled: this.loading || !this.dirty }) : nothing}
           ${toolbarButton(t('editing-exit', 'Exit'), this.exit.request, { disabled: this.loading })}
         `,
@@ -375,13 +412,16 @@ export class SourceEditor extends LocalizedLitElement {
       ${this.error ? html`<div class="error" role="alert">${this.error}</div>` : nothing}
       ${this.notice ? html`<div class="status" role="status">${this.notice}</div>` : nothing}
       ${this.editing && this.format === 'wasm' ? html`<div class="status">${t('editing-wasm-warning', 'WAT is a generated source representation. Save As rebuilds WebAssembly; custom/debug sections may change or be lost. Modules are never executed.')}</div>` : nothing}
-      <div class="editor" ?hidden=${!this.editing || !!this.structuredMode || !this.started || this.loading}></div>
+      <div class="editor" ?hidden=${!this.editing || !!this.structuredMode || !this.started || this.loading || !this.canEditMode(null)}></div>
       ${this.format === 'notebook' && this.started && this.structuredMode === 'notebook' ? html`
         <notebook-editor ?hidden=${!this.editing || this.loading} .source=${this.draft}
           @notebook-source-change=${this.structuredChange}></notebook-editor>` : nothing}
       ${this.started && this.structuredMode === 'json' ? html`
         <json-editor ?hidden=${!this.editing || this.loading} .source=${this.draft}
           @json-source-change=${this.structuredChange}></json-editor>` : nothing}
+      ${this.started && this.structuredMode === 'flow' ? html`
+        <flow-editor ?hidden=${!this.editing || this.loading} .source=${this.draft} .darkMode=${this.darkMode}
+          @flow-source-change=${this.structuredChange}></flow-editor>` : nothing}
       <div ?hidden=${this.editing}><slot></slot></div>
     `;
   }

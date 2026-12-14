@@ -1,4 +1,4 @@
-import { enterEditing, expectFlushToolbar, leaveEditing, openToolbarMenu } from './editing-helpers';
+import { enterEditing, expectFlushToolbar, expectPanelBoundary, leaveEditing, openToolbarMenu } from './editing-helpers';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { crc32 } from 'node:zlib';
@@ -73,6 +73,17 @@ async function openImageTool(session: Locator, name: 'Resize' | 'Crop') {
   await toolbar.getByRole('button', { name, exact: true }).click();
 }
 
+function controlStyle(control: Locator) {
+  return control.evaluate(element => {
+    const style = getComputedStyle(element);
+    return {
+      minHeight: style.minHeight, padding: style.padding, font: style.font,
+      border: style.border, borderRadius: style.borderRadius,
+      background: style.backgroundColor, color: style.color,
+    };
+  });
+}
+
 for (const dark of [false, true]) {
   test(`image Resize/Crop tools open exclusive side panels in ${dark ? 'dark' : 'light'} mode`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: dark ? 'dark' : 'light' });
@@ -87,6 +98,14 @@ for (const dark of [false, true]) {
       await openImageTool(session, 'Resize');
       const resize = session.getByRole('complementary', { name: 'Resize', exact: true });
       await expect(resize).toBeVisible();
+      await expectPanelBoundary(resize, dark);
+      await page.mouse.move(0, 0);
+      const exit = toolbar.getByRole('button', { name: 'Exit', exact: true, includeHidden: true });
+      await expect(exit).toHaveCSS('background-color', dark ? 'rgb(18, 18, 18)' : 'rgb(255, 255, 255)');
+      await expect(exit).toHaveCSS('border-color', dark ? 'rgb(51, 51, 51)' : 'rgb(221, 221, 221)');
+      const expectedStyle = await controlStyle(exit);
+      await expect.poll(() => controlStyle(resize.getByRole('button', { name: 'Apply resize', exact: true }))).toEqual(expectedStyle);
+      await expect(resize.getByRole('spinbutton', { name: 'Width', exact: true })).toHaveCSS('min-height', '36px');
       await expect(resizeButton).toHaveAttribute('aria-pressed', 'true');
       await expect(cropButton).toHaveAttribute('aria-pressed', 'false');
       await resize.getByRole('spinbutton', { name: 'Width', exact: true }).fill('1');
@@ -101,13 +120,23 @@ for (const dark of [false, true]) {
       await expect(resize).toHaveCount(0);
       const crop = session.getByRole('complementary', { name: 'Crop', exact: true });
       await expect(crop).toBeVisible();
+      const applyCrop = crop.getByRole('button', { name: 'Apply crop', exact: true });
+      await expect.poll(() => controlStyle(applyCrop)).toEqual(expectedStyle);
+      await applyCrop.hover();
+      await expect(applyCrop).toHaveCSS('background-color', dark ? 'rgb(42, 42, 42)' : 'rgb(232, 232, 232)');
+      await crop.getByRole('spinbutton', { name: 'Height', exact: true }).focus();
+      await page.keyboard.press('Tab');
+      await expect(applyCrop).toBeFocused();
+      await expect(applyCrop).toHaveCSS('outline-style', 'solid');
+      await expect(applyCrop).toHaveCSS('outline-width', '2px');
       await expect(session.getByRole('complementary')).toHaveCount(1);
       await expect(resizeButton).toHaveAttribute('aria-pressed', 'false');
       await expect(cropButton).toHaveAttribute('aria-pressed', 'true');
       const panelBounds = (await crop.boundingBox())!;
       const contentBounds = (await session.locator('.ui-viewer-content').boundingBox())!;
       expect(panelBounds.x + panelBounds.width).toBeLessThanOrEqual(contentBounds.x + 1);
-      expect(Math.abs(panelBounds.y - contentBounds.y)).toBeLessThanOrEqual(1);
+      expect(panelBounds.y - contentBounds.y).toBeCloseTo(8, 0);
+      expect(panelBounds.y + panelBounds.height).toBeLessThanOrEqual(805);
       expect(contentBounds.width).toBeGreaterThan(0);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
       await crop.getByRole('spinbutton', { name: 'X', exact: true }).fill('0');

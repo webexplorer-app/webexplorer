@@ -264,6 +264,13 @@ test('confirms discarding when an embedded host replaces a dirty file', async ({
   await page.waitForFunction(() => (window as typeof window & {
     editingMessages: Array<{ type: string }>;
   }).editingMessages.some(message => message.type === 'ready'));
+  await page.locator('iframe').evaluate((element: HTMLIFrameElement) => element.contentWindow!.postMessage({
+    protocol: 'webexplorer', version: 1, type: 'configure', requestId: 'enable-editing',
+    editing: { enabled: true },
+  }, 'http://localhost:5173'));
+  await expect.poll(() => page.evaluate(() => (window as typeof window & {
+    editingMessages: Array<{ requestId?: string; ok?: boolean }>;
+  }).editingMessages.find(message => message.requestId === 'enable-editing')?.ok)).toBe(true);
   const sendFile = async (requestId: string, text: string) => page.locator('iframe').evaluate((element: HTMLIFrameElement, { requestId, text }) => {
     element.contentWindow!.postMessage({
       protocol: 'webexplorer', version: 1, type: 'open-file', requestId,

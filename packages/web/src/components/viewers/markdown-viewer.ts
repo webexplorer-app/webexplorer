@@ -37,7 +37,12 @@ export class MarkdownViewer extends LocalizedLitElement {
       flex: 1;
     }
 
-    .markdown-layout.has-panel { height: 75vh; min-height: min(320px, 75vh); }
+    .markdown-layout.has-panel {
+      --panel-space: max(0px, calc(100dvh - var(--viewer-toolbar-top, 0px) - var(--viewer-toolbar-height, 0px)));
+      height: min(75vh, var(--panel-space));
+      min-height: min(320px, 75vh, var(--panel-space));
+    }
+    .markdown-layout > .ui-viewer-panel { max-height: max(0px, calc(100% - 2 * var(--ui-gap, 0.5rem))); }
     .ui-viewer-panel .markdown-container {
       padding: 1rem;
       border: none;

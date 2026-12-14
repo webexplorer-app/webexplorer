@@ -12,12 +12,17 @@ import {
 import {
   EMBED_PROTOCOL,
   EMBED_PROTOCOL_VERSION,
+  EMBED_SAVE_TIMEOUT_MS,
+  MAX_EMBED_FILE_SIZE,
   EmbedRequestError,
   messageTypeFromMessage,
   parseEmbedConfigureRequest,
   parseEmbedOpenFileRequest,
+  parseEmbedSaveResult,
   requestIdFromMessage,
 } from '../common/embed-protocol';
+import { EDITING_FEATURES_BY_VIEWER, type EmbedEditingConfiguration, type EditingFeature } from '../common/editing-features';
+import type { EmbedSaveFileHandler } from '../common/editing';
 import {
   EMBED_STYLE_PARAMETERS,
   THEME_MODES,
@@ -68,6 +73,12 @@ export class AppRoot extends StyledLitElement {
   private embedError: string | null = null;
 
   private embedParentOrigin: string | null = null;
+  @state() private editingConfiguration: EmbedEditingConfiguration = { enabled: false };
+  private fileRequestId: string | null = null;
+  private pendingSave: {
+    requestId: string; fileRequestId: string; originalFile: File;
+    resolve: () => void; reject: (error: Error) => void; timer: number;
+  } | null = null;
 
   constructor() {
     super();
@@ -93,6 +104,7 @@ export class AppRoot extends StyledLitElement {
     window.removeEventListener('popstate', this.handlePopState);
     window.removeEventListener('theme-changed', this.handleThemeChanged);
     window.removeEventListener('message', this.handleEmbedMessage);
+    this.finishSave(new Error('The embedded viewer disconnected before the host acknowledged saving.'));
   }
 
   private initLocale() {
@@ -167,6 +179,8 @@ export class AppRoot extends StyledLitElement {
           languages: locales,
           themes: THEME_MODES,
           styles: EMBED_STYLE_PARAMETERS,
+          editing: { defaultEnabled: false, viewers: EDITING_FEATURES_BY_VIEWER },
+          saving: { mode: 'host', timeoutMs: EMBED_SAVE_TIMEOUT_MS },
         },
       }));
     } catch (error) {
@@ -189,15 +203,30 @@ export class AppRoot extends StyledLitElement {
     const messageType = messageTypeFromMessage(event.data);
     try {
       if (messageType === 'configure') {
-        const { requestId, styles } = parseEmbedConfigureRequest(event.data);
+        const { requestId, styles, editing } = parseEmbedConfigureRequest(event.data);
+        if (editing && (this.pendingSave || !document.dispatchEvent(new Event('editing-state-request', { cancelable: true })))) {
+          throw new EmbedRequestError('editing-busy', 'Finish or discard the current edits before changing editing permissions.');
+        }
         applyEmbedStyles(styles);
-        this.postEmbedMessage({ type: 'configure-result', requestId, ok: true });
+        if (editing) this.editingConfiguration = editing;
+        this.postEmbedMessage({ type: 'configure-result', requestId, ok: true, editing: this.editingConfiguration });
+        return;
+      }
+      if (messageType === 'save-result') {
+        const result = parseEmbedSaveResult(event.data);
+        const pending = this.pendingSave;
+        if (pending && result.requestId === pending.requestId && result.fileRequestId === pending.fileRequestId
+          && this.fileRequestId === pending.fileRequestId && this.selectedFile === pending.originalFile) {
+          this.finishSave(result.ok ? undefined : new Error(result.message));
+        }
         return;
       }
       const { requestId, file } = parseEmbedOpenFileRequest(event.data);
+      if (this.pendingSave) throw new EmbedRequestError('editing-busy', 'Wait for the host to acknowledge the pending save before opening another file.');
       if (!this.openFile(file)) {
         throw new EmbedRequestError('invalid-request', t('editing-replacement-cancelled', 'File replacement cancelled because changes were not discarded.'));
       }
+      this.fileRequestId = requestId;
       this.postEmbedMessage({
         type: 'open-file-result',
         requestId,
@@ -209,13 +238,53 @@ export class AppRoot extends StyledLitElement {
         ? error
         : new EmbedRequestError('invalid-request', 'Could not process the message');
       this.postEmbedMessage({
-        type: messageType === 'configure' ? 'configure-result' : 'open-file-result',
+        type: messageType === 'configure' ? 'configure-result' : messageType === 'save-result' ? 'save-result-rejected' : 'open-file-result',
         requestId: requestIdFromMessage(event.data),
         ok: false,
         error: { code: embedError.code, message: embedError.message },
       });
     }
   }
+
+  private finishSave(error?: Error) {
+    const pending = this.pendingSave;
+    if (!pending) return;
+    this.pendingSave = null;
+    window.clearTimeout(pending.timer);
+    if (error) pending.reject(error);
+    else pending.resolve();
+  }
+
+  private saveEditedFile: EmbedSaveFileHandler = (file, originalFile, viewer) => {
+    if (!this.embedMode || !this.embedParentOrigin || !this.isConnected || originalFile !== this.selectedFile || !this.fileRequestId) {
+      return Promise.reject(new Error('The file is no longer open in the embedded viewer.'));
+    }
+    if (this.pendingSave) return Promise.reject(new Error('Another save is waiting for the host.'));
+    if (file.size > MAX_EMBED_FILE_SIZE) return Promise.reject(new Error('The edited file exceeds the embed file size limit.'));
+    const requestId = crypto.randomUUID();
+    const fileRequestId = this.fileRequestId;
+    return new Promise<void>((resolve, reject) => {
+      const timer = window.setTimeout(() => {
+        this.finishSave(new Error('The host did not acknowledge saving within 60 seconds. Your edits have been retained.'));
+      }, EMBED_SAVE_TIMEOUT_MS);
+      this.pendingSave = { requestId, fileRequestId, originalFile, resolve, reject, timer };
+      try {
+        this.postEmbedMessage({ type: 'save-request', requestId, fileRequestId, viewer, file });
+      } catch (error) {
+        this.finishSave(error instanceof Error ? error : new Error('Could not send the edited file to the host.'));
+      }
+    });
+  };
+
+  private handleEditingCapabilities = (event: CustomEvent<{
+    file: File; viewer: string; supported: readonly EditingFeature[]; enabled: readonly EditingFeature[];
+  }>) => {
+    event.stopPropagation();
+    if (this.embedMode && this.fileRequestId && event.detail.file === this.selectedFile) {
+      this.postEmbedMessage({ type: 'editing-capabilities', fileRequestId: this.fileRequestId,
+        viewer: event.detail.viewer, supported: event.detail.supported, enabled: event.detail.enabled });
+    }
+  };
 
   public navigate(route: 'home' | 'viewer') {
     this.currentRoute = route;
@@ -249,6 +318,9 @@ export class AppRoot extends StyledLitElement {
           .file=${this.selectedFile}
           .darkMode=${this.darkMode}
           .embedMode=${this.embedMode}
+          .editingConfiguration=${this.embedMode ? this.editingConfiguration : null}
+          .saveFile=${this.embedMode ? this.saveEditedFile : null}
+          @editing-capabilities=${this.handleEditingCapabilities}
           @back-to-home=${this.handleBackToHome}
         ></viewer-page>
       `;

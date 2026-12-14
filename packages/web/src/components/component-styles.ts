@@ -128,6 +128,9 @@ export const toolbarStyles = css`
 
   .ui-toolbar-container {
     container: viewer-toolbar / inline-size;
+    position: sticky;
+    top: var(--viewer-toolbar-top, 0px);
+    z-index: 30;
     flex-shrink: 0;
     min-width: 0;
   }
@@ -233,14 +236,22 @@ export const panelStyles = css`
     min-height: 0;
   }
   .ui-viewer-content { flex: 1 1 0; min-width: 0; min-height: 0; overflow: auto; }
-  .ui-viewer-panel {
+  .ui-viewer-panel, .ui-sticky-panel {
+    --viewer-panel-top: calc(var(--viewer-toolbar-top, 0px) + var(--viewer-toolbar-height, 0px) + var(--ui-gap, 0.5rem));
     box-sizing: border-box;
+    position: sticky;
+    top: var(--viewer-panel-top);
+    align-self: start;
+    margin-block: var(--ui-gap, 0.5rem);
+    max-height: max(0px, calc(100dvh - var(--viewer-panel-top) - var(--ui-gap, 0.5rem)));
+    overflow: auto;
+  }
+  .ui-viewer-panel {
     width: var(--ui-viewer-panel-width, 240px);
     max-width: 45%;
     min-width: 0;
     flex-shrink: 0;
     overflow: auto;
-    border-inline-end: 1px solid var(--border, #ddd);
     background: var(--background-alt, #fafafa);
     color: var(--text, #333);
   }
@@ -253,12 +264,18 @@ export const panelStyles = css`
     font-weight: 600;
   }
   .ui-viewer-panel-header > button { flex-shrink: 0; padding: 0; width: var(--ui-control-height, 2.25rem); }
-  :is(.sidebar, .pdf-sidebar, .table-list, .slide-list, .ui-panel, div[class$="__panel"],
+  :is(.sidebar, .pdf-sidebar, .table-list, .slide-list, .ui-panel, :where(div)[class$="__panel"],
     .pdf__metadata__panel, .pdf__attachments__panel, .pdf__signatures__panel,
     .pdf__bookmarks__panel, .pdf__thumbnails__panel, .pdf__search__panel, .pdf__editor__panel) {
     background: var(--background-alt, #fafafa);
     border-color: var(--border, #ddd);
     color: var(--text, #333);
+  }
+
+  .ui-viewer-panel, .ui-sticky-panel {
+    border: 1px solid var(--border-strong, var(--border, #bbb));
+    border-radius: var(--ui-radius, 6px);
+    box-shadow: var(--shadow-sm, 0 1px 2px rgba(0, 0, 0, 0.05));
   }
 
   :is(.data-view, .browser, .project-card, .source-container, .ui-panel) {

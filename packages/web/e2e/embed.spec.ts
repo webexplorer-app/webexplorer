@@ -1,9 +1,58 @@
 import { expect, test, type Page } from '@playwright/test';
 import { Buffer } from 'node:buffer';
 import { readFile } from 'node:fs/promises';
+import { enterEditing, expectPanelSpacing, openToolbarMenu } from './editing-helpers';
+import { parseEmbedConfigureRequest, parseEmbedSaveResult } from '../src/common/embed-protocol';
+
+interface EmbedMessage {
+  type: string; requestId?: string; fileRequestId?: string; viewer?: string; ok?: boolean;
+  file?: File; error?: { code: string; message: string }; supported?: string[]; enabled?: string[];
+}
+type EmbedWindow = typeof window & { embedMessages: EmbedMessage[] };
 
 const parentOrigin = 'http://localhost:5174';
 const viewerOrigin = 'http://localhost:5173';
+
+test('embedded shared toolbar sticks to the iframe top with accessible compact actions', async ({ page }) => {
+  await startEditingEmbed(page);
+  await page.locator('iframe').evaluate(element => { element.style.width = '375px'; element.style.height = '500px'; });
+  await openEmbeddedFile(page, 'long.md', Buffer.from('# Embedded document\n\n' + 'A paragraph.\n\n'.repeat(150)));
+  const frame = page.frameLocator('iframe');
+  const toolbar = frame.getByRole('toolbar', { name: 'File viewer', exact: true });
+  await toolbar.getByRole('combobox', { name: 'View mode', exact: true }).selectOption('preview');
+  await expect(frame.locator('markdown-viewer .markdown-container')).toContainText('Embedded document', { timeout: 15000 });
+  await toolbar.evaluate(element => element.ownerDocument.defaultView!.scrollTo(0, 500));
+  await expect.poll(() => toolbar.evaluate(element => element.ownerDocument.defaultView!.scrollY)).toBeGreaterThan(400);
+  await expect.poll(() => toolbar.evaluate(element => element.getBoundingClientRect().top)).toBe(0);
+  await expect(frame.locator('page-header')).toHaveCount(0);
+  await openToolbarMenu(toolbar, 'Actions');
+  await toolbar.getByRole('button', { name: 'Edit', exact: true }).click();
+  await openToolbarMenu(toolbar, 'Actions');
+  await expect(toolbar.getByRole('button', { name: 'Exit', exact: true })).toBeVisible();
+  await expect.poll(() => toolbar.evaluate(element => element.getBoundingClientRect().top)).toBe(0);
+});
+
+test('embedded Flow side panes stick below the toolbar without a page-header offset', async ({ page }) => {
+  await startEditingEmbed(page);
+  await page.locator('iframe').evaluate(element => { element.style.height = '500px'; });
+  await openEmbeddedFile(page, 'long.flow', Buffer.from(`flow 1;
+entry Main;
+workflow Main() {
+${Array.from({ length: 30 }, (_, index) => `let value${index} = ${index};`).join('\n')}
+yield null;
+}`));
+  const frame = page.frameLocator('iframe');
+  const session = frame.locator('source-editor');
+  await enterEditing(session);
+  await expect(frame.locator('flow-editor svg')).toBeVisible({ timeout: 15000 });
+  const toolbar = frame.getByRole('toolbar', { name: 'File viewer', exact: true });
+  await toolbar.evaluate(element => element.ownerDocument.defaultView!.scrollTo(0, 400));
+  await expect.poll(() => toolbar.evaluate(element => element.ownerDocument.defaultView!.scrollY)).toBeGreaterThan(300);
+  for (const name of ['Node types', 'Node properties']) {
+    const pane = frame.getByRole('complementary', { name, exact: true });
+    await expectPanelSpacing(pane, toolbar);
+  }
+});
 
 test('embedded PDF fills the iframe and resizes without a blank sidebar', async ({ page }) => {
   await mountEmbed(page, new URLSearchParams({ embed: '1', parentOrigin }));
@@ -56,10 +105,408 @@ async function mountEmbed(page: Page, query: URLSearchParams) {
       }
     });
     const iframe = document.createElement('iframe');
+    iframe.style.cssText = 'width:1000px;height:760px;border:0';
     iframe.src = src;
     document.body.append(iframe);
   }, { src: `${viewerOrigin}/?${query}`, viewerOrigin });
 }
+
+async function startEditingEmbed(page: Page, viewers?: Record<string, string[]>) {
+  await mountEmbed(page, new URLSearchParams({ embed: '1', parentOrigin, lang: 'en-US' }));
+  await waitMessage(page, 'ready');
+  await sendMessage(page, { type: 'configure', requestId: 'enable', editing: { enabled: true, ...(viewers ? { viewers } : {}) } });
+  expect((await waitMessage(page, 'configure-result', 'enable')).ok).toBe(true);
+}
+
+async function sendMessage(page: Page, message: Record<string, unknown>) {
+  await page.locator('iframe').evaluate((iframe: HTMLIFrameElement, message) => {
+    iframe.contentWindow!.postMessage({ protocol: 'webexplorer', version: 1, ...message }, 'http://localhost:5173');
+  }, message);
+}
+
+async function waitMessage(page: Page, type: string, requestId?: string) {
+  await expect.poll(() => page.evaluate(({ type, requestId }) => (window as EmbedWindow).embedMessages
+    .some(message => message.type === type && (!requestId || message.requestId === requestId)), { type, requestId }),
+  { timeout: 15000 }).toBe(true);
+  return page.evaluate(({ type, requestId }) => (window as EmbedWindow).embedMessages
+    .filter(message => message.type === type && (!requestId || message.requestId === requestId)).at(-1)!, { type, requestId });
+}
+
+async function openEmbeddedFile(page: Page, name: string, bytes: Buffer, requestId = 'edited-file') {
+  await page.locator('iframe').evaluate((iframe: HTMLIFrameElement, { name, bytes, requestId }) => {
+    iframe.contentWindow!.postMessage({ protocol: 'webexplorer', version: 1, type: 'open-file', requestId,
+      file: new File([new Uint8Array(bytes)], name) }, 'http://localhost:5173');
+  }, { name, bytes: [...bytes], requestId });
+  expect((await waitMessage(page, 'open-file-result', requestId)).ok).toBe(true);
+}
+
+async function savedPayload(page: Page, count = 1) {
+  await expect.poll(() => page.evaluate(() => (window as EmbedWindow).embedMessages
+    .filter(message => message.type === 'save-request').length), { timeout: 15000 }).toBe(count);
+  return page.evaluate(async () => {
+    const message = (window as EmbedWindow).embedMessages.filter(message => message.type === 'save-request').at(-1)!;
+    const file = message.file!;
+    return { requestId: message.requestId!, fileRequestId: message.fileRequestId!, viewer: message.viewer,
+      isFile: file instanceof File, name: file.name, type: file.type, bytes: [...new Uint8Array(await file.arrayBuffer())] };
+  });
+}
+
+async function acknowledge(page: Page, save: { requestId: string; fileRequestId: string }, ok = true) {
+  await sendMessage(page, { type: 'save-result', requestId: save.requestId, fileRequestId: save.fileRequestId, ok,
+    ...(!ok ? { error: { message: 'Host write failed' } } : {}) });
+}
+
+test('editing configuration and save acknowledgments validate atomically', () => {
+  const configure = (values: Record<string, unknown>) => parseEmbedConfigureRequest({
+    protocol: 'webexplorer', version: 1, type: 'configure', requestId: 'config', ...values,
+  });
+  expect(configure({ styles: {} })).toEqual({ requestId: 'config', styles: {} });
+  expect(configure({ editing: { enabled: true, viewers: { image: ['crop'], flow: ['flow-visual'] } } }).editing)
+    .toEqual({ enabled: true, viewers: { image: ['crop'], flow: ['flow-visual'] } });
+  for (const editing of [{}, [], { enabled: 'true' }, { enabled: true, unknown: true },
+    { enabled: true, viewers: [] }, { enabled: true, viewers: { missing: [] } },
+    { enabled: true, viewers: { image: ['source', 'source'] } }, { enabled: true, viewers: { pdf: ['source'] } },
+    { enabled: true, viewers: { flow: 'source' } }]) expect(() => configure({ editing })).toThrow();
+  expect(() => configure({})).toThrow();
+  expect(() => configure({ styles: { text: '#ffffff' }, editing: { enabled: true, viewers: { image: ['wrong'] } } })).toThrow();
+  const save = { protocol: 'webexplorer', version: 1, type: 'save-result', requestId: 'save', fileRequestId: 'file', ok: true };
+  expect(parseEmbedSaveResult(save)).toMatchObject({ requestId: 'save', fileRequestId: 'file', ok: true });
+  for (const change of [{ fileRequestId: '' }, { ok: 'true' }, { ok: false }, { ok: false, error: { message: '' } },
+    { ok: false, error: { message: 'x'.repeat(1001) } }]) expect(() => parseEmbedSaveResult({ ...save, ...change })).toThrow();
+});
+
+for (const name of ['test.json', 'test.png', 'test.csv', 'test.wav', 'test.pdf', 'test.flow']) {
+  test(`embedded ${name} is read-only until explicitly enabled`, async ({ page }) => {
+    await mountEmbed(page, new URLSearchParams({ embed: '1', parentOrigin }));
+    const ready = await waitMessage(page, 'ready');
+    expect(ready).toMatchObject({ capabilities: { editing: { defaultEnabled: false }, saving: { mode: 'host', timeoutMs: 60000 } } });
+    await openEmbeddedFile(page, name, await readFile(new URL(`./fixtures/${name}`, import.meta.url)));
+    await waitMessage(page, 'editing-capabilities');
+    const frame = page.frameLocator('iframe');
+    await expect(frame.getByRole('button', { name: 'Edit', exact: true, includeHidden: true })).toHaveCount(0);
+    expect(await page.evaluate(() => (window as EmbedWindow).embedMessages.filter(message => message.type === 'editing-capabilities').at(-1)!.enabled)).toEqual([]);
+  });
+}
+
+test('source saving waits for a matching host acknowledgment and retains failed drafts', async ({ page }) => {
+  const downloads: string[] = [];
+  page.on('download', download => downloads.push(download.suggestedFilename()));
+  await startEditingEmbed(page, { markdown: ['source'] });
+  await openEmbeddedFile(page, 'draft.md', Buffer.from('# Original'));
+  const session = page.frameLocator('iframe').locator('source-editor');
+  await enterEditing(session);
+  const editor = session.getByRole('textbox', { name: 'Source editor', exact: true });
+  await editor.focus();
+  await editor.press('ControlOrMeta+a');
+  await page.keyboard.insertText('# Edited 文');
+  await sendMessage(page, { type: 'configure', requestId: 'dirty-policy', editing: { enabled: false } });
+  expect(await waitMessage(page, 'configure-result', 'dirty-policy')).toMatchObject({ ok: false, error: { code: 'editing-busy' } });
+  await session.getByRole('button', { name: 'Save As', exact: true }).click();
+  const save = await savedPayload(page);
+  expect(save).toMatchObject({ fileRequestId: 'edited-file', viewer: 'markdown', isFile: true, name: 'draft.md' });
+  expect(Buffer.from(save.bytes).toString()).toBe('# Edited 文');
+  await expect(session.getByRole('button', { name: 'Save As', exact: true })).toBeDisabled();
+  await sendMessage(page, { type: 'configure', requestId: 'busy', styles: { text: '#123456' }, editing: { enabled: false } });
+  expect(await waitMessage(page, 'configure-result', 'busy')).toMatchObject({ ok: false, error: { code: 'editing-busy' } });
+  await openEmbeddedFileAttempt(page, 'replacement.md', 'pending-replacement');
+  expect(await waitMessage(page, 'open-file-result', 'pending-replacement')).toMatchObject({ ok: false, error: { code: 'editing-busy' } });
+  await acknowledge(page, { ...save, requestId: 'unknown-save' });
+  await acknowledge(page, { ...save, fileRequestId: 'wrong-file' });
+  await expect(session.getByText('Unsaved changes', { exact: true })).toBeVisible();
+  await acknowledge(page, save, false);
+  await expect(session.getByRole('alert')).toHaveText('Host write failed');
+  await expect(editor).toContainText('# Edited 文');
+  await expect(session.getByRole('button', { name: 'Undo', exact: true })).toBeEnabled();
+  await session.getByRole('button', { name: 'Exit', exact: true }).click();
+  const dialog = session.getByRole('dialog', { name: 'Unsaved changes', exact: true });
+  await dialog.getByRole('button', { name: 'Save As', exact: true }).click();
+  const retry = await savedPayload(page, 2);
+  expect(retry.requestId).not.toBe(save.requestId);
+  await acknowledge(page, save);
+  await expect(dialog).toBeVisible();
+  await acknowledge(page, retry);
+  await expect(dialog).toBeHidden();
+  await expect(session.getByRole('button', { name: 'Edit', exact: true })).toBeVisible();
+  await expect(session.getByText('No unsaved changes', { exact: true })).toBeVisible();
+  expect(await session.evaluate(element => (element as HTMLElement & { file: File }).file.text())).toBe('# Original');
+  await sendMessage(page, { type: 'configure', requestId: 'read-only', editing: { enabled: false } });
+  expect(await waitMessage(page, 'configure-result', 'read-only')).toMatchObject({ ok: true, editing: { enabled: false } });
+  await expect(page.frameLocator('iframe').locator('source-editor')).toHaveCount(0);
+  await expect(page.frameLocator('iframe').locator('markdown-viewer')).toContainText('Edited 文');
+  expect(downloads).toEqual([]);
+});
+
+async function openEmbeddedFileAttempt(page: Page, name: string, requestId: string) {
+  await sendMessage(page, { type: 'open-file', requestId, name, data: new Uint8Array() });
+}
+
+test('source save timeout and spoofed acknowledgments do not clear dirty state', async ({ page }) => {
+  await startEditingEmbed(page, { markdown: ['source'] });
+  await openEmbeddedFile(page, 'timeout.md', Buffer.from('# Original'));
+  const session = page.frameLocator('iframe').locator('source-editor');
+  await enterEditing(session);
+  const editor = session.getByRole('textbox', { name: 'Source editor', exact: true });
+  await editor.press('End');
+  await page.keyboard.insertText(' changed');
+  await page.clock.install();
+  await session.getByRole('button', { name: 'Save As', exact: true }).click();
+  const save = await savedPayload(page);
+  const frame = page.frames().find(frame => frame.url().startsWith(viewerOrigin))!;
+  await frame.evaluate(({ requestId, fileRequestId, parentOrigin }) => {
+    window.dispatchEvent(new MessageEvent('message', { source: window, origin: parentOrigin,
+      data: { protocol: 'webexplorer', version: 1, type: 'save-result', requestId, fileRequestId, ok: true } }));
+    window.dispatchEvent(new MessageEvent('message', { source: window.parent, origin: 'https://wrong.example',
+      data: { protocol: 'webexplorer', version: 1, type: 'save-result', requestId, fileRequestId, ok: true } }));
+  }, { ...save, parentOrigin });
+  await sendMessage(page, { type: 'save-result', requestId: save.requestId, fileRequestId: save.fileRequestId, ok: 'true' });
+  expect(await waitMessage(page, 'save-result-rejected', save.requestId)).toMatchObject({ ok: false, error: { code: 'invalid-request' } });
+  await expect(session.getByRole('button', { name: 'Save As', exact: true })).toBeDisabled();
+  await page.clock.runFor(60001);
+  await expect(session.getByRole('alert')).toContainText('within 60 seconds');
+  await expect(session.getByRole('button', { name: 'Save As', exact: true })).toBeEnabled();
+  await acknowledge(page, save);
+  await expect(session.getByText('Unsaved changes', { exact: true })).toBeVisible();
+  await expect(editor).toContainText('changed');
+});
+
+test('structured-only permissions prevent source mode while saving JSON, notebook, and visual Flow edits', async ({ page }) => {
+  await startEditingEmbed(page, { tree: ['json'], notebook: ['notebook'], flow: ['flow-visual'] });
+  const cases = [
+    { name: 'fields.json', source: '{"name":"old"}', viewer: 'json-editor', edit: async () => {
+      const session = page.frameLocator('iframe').locator('source-editor');
+      const pointer = session.getByRole('textbox', { name: 'JSON Pointer', exact: true });
+      await pointer.fill('/name'); await pointer.press('Tab');
+      await session.getByRole('textbox', { name: 'Field value', exact: true }).fill('new');
+      await session.getByRole('button', { name: 'Apply field', exact: true }).click();
+    }, expected: '"name":"new"' },
+    { name: 'cells.ipynb', source: '{"nbformat":4,"nbformat_minor":5,"metadata":{},"cells":[{"cell_type":"raw","metadata":{},"source":"old"}]}',
+      viewer: 'notebook-editor', edit: async () => {
+        await page.frameLocator('iframe').getByRole('textbox', { name: 'Cell source', exact: true }).fill('new');
+      }, expected: '"source":"new"' },
+    { name: 'empty.flow', source: 'flow 1;\nentry Main;\nworkflow Main() { yield null; }', viewer: 'flow-editor',
+      edit: async () => {
+        const editor = page.frameLocator('iframe').locator('flow-editor');
+        await editor.getByRole('combobox', { name: 'New step type', exact: true }).selectOption('let');
+        await editor.getByRole('button', { name: 'Add step', exact: true }).click();
+      }, expected: 'let value1' },
+  ];
+  for (const [index, item] of cases.entries()) {
+    await openEmbeddedFile(page, item.name, Buffer.from(item.source), `structured-${index}`);
+    const session = page.frameLocator('iframe').locator('source-editor');
+    await enterEditing(session);
+    await expect(session.locator(item.viewer)).toBeVisible({ timeout: 15000 });
+    await expect(session.getByRole('textbox', { name: 'Source editor', exact: true })).toBeHidden();
+    const modes = session.getByRole('combobox', { name: 'Editing mode', exact: true });
+    await expect(modes.locator('option[value="source"]')).toHaveCount(0);
+    await item.edit();
+    await session.getByRole('button', { name: 'Save As', exact: true }).click();
+    const save = await savedPayload(page, index + 1);
+    expect(Buffer.from(save.bytes).toString()).toContain(item.expected);
+    await acknowledge(page, save);
+    await expect(session.getByText('No unsaved changes', { exact: true })).toBeVisible();
+  }
+});
+
+test('Flow source-only embed permissions override the visual default', async ({ page }) => {
+  await startEditingEmbed(page, { flow: ['source'] });
+  await openEmbeddedFile(page, 'source-only.flow', Buffer.from('flow 1;\nentry Main;\nworkflow Main() { yield null; }'));
+  const session = page.frameLocator('iframe').locator('source-editor');
+  await enterEditing(session);
+  await expect(session.getByRole('textbox', { name: 'Source editor', exact: true })).toBeVisible();
+  const modes = session.getByRole('combobox', { name: 'Editing mode', exact: true });
+  await expect(modes).toHaveValue('source');
+  await expect(modes.locator('option[value="flow"]')).toHaveCount(0);
+  await expect(session.locator('flow-editor')).toHaveCount(0);
+});
+
+test('image permissions expose only allowed transforms and save edited pixels through the host', async ({ page }) => {
+  await startEditingEmbed(page, { image: ['resize'] });
+  const original = await readFile(new URL('./fixtures/test.png', import.meta.url));
+  await openEmbeddedFile(page, 'test.png', original);
+  const session = page.frameLocator('iframe').locator('image-editor');
+  await enterEditing(session);
+  await expect(session.getByRole('button', { name: 'Resize', exact: true })).toBeEnabled({ timeout: 15000 });
+  for (const name of ['Crop', 'Rotate left', 'Rotate right', 'Flip horizontally', 'Flip vertically']) {
+    await expect(session.getByRole('button', { name, exact: true, includeHidden: true })).toHaveCount(0);
+  }
+  await session.getByRole('button', { name: 'Resize', exact: true }).click();
+  await session.getByRole('spinbutton', { name: 'Width', exact: true }).fill('3');
+  await session.getByRole('spinbutton', { name: 'Height', exact: true }).fill('4');
+  await session.getByRole('button', { name: 'Apply resize', exact: true }).click();
+  await session.getByRole('button', { name: 'Save As', exact: true }).click();
+  const save = await savedPayload(page);
+  expect(save.type).toBe('image/png');
+  expect(await page.evaluate(async bytes => {
+    const bitmap = await createImageBitmap(new Blob([new Uint8Array(bytes)]));
+    const size = [bitmap.width, bitmap.height]; bitmap.close(); return size;
+  }, save.bytes)).toEqual([3, 4]);
+  await acknowledge(page, save, false);
+  await expect(session.getByRole('alert')).toHaveText('Host write failed');
+  await expect(session.getByRole('button', { name: 'Undo', exact: true })).toBeEnabled();
+  await session.getByRole('button', { name: 'Save As', exact: true }).click();
+  await acknowledge(page, await savedPayload(page, 2));
+  await expect(session.getByText('No unsaved changes', { exact: true })).toBeVisible();
+  expect(await session.evaluate(async element => [...new Uint8Array(await (element as HTMLElement & { file: File }).file.arrayBuffer())])).toEqual([...original]);
+});
+
+test('CSV cells and WAV trim route complete edited files to the host', async ({ page }) => {
+  await startEditingEmbed(page, { csv: ['cells'], excel: ['cells'], audio: ['trim'] });
+  await openEmbeddedFile(page, 'cells.csv', Buffer.from('name,value\nfirst,old\n'));
+  const table = page.frameLocator('iframe').locator('table-editor');
+  await enterEditing(table);
+  await table.getByRole('textbox', { name: 'B2', exact: true }).fill('new');
+  await table.getByRole('button', { name: 'Save As', exact: true }).click();
+  const csv = await savedPayload(page);
+  expect(Buffer.from(csv.bytes).toString()).toBe('name,value\nfirst,new\n');
+  await acknowledge(page, csv);
+  await expect(table.getByText('No unsaved changes', { exact: true })).toBeVisible();
+  const original = await readFile(new URL('./fixtures/test.wav', import.meta.url));
+  await openEmbeddedFile(page, 'test.wav', original, 'wav-file');
+  const audio = page.frameLocator('iframe').locator('audio-editor');
+  await enterEditing(audio);
+  await audio.getByRole('spinbutton', { name: 'Start frame', exact: true }).fill('1');
+  await audio.getByRole('spinbutton', { name: 'End frame (exclusive)', exact: true }).fill('8');
+  await audio.getByRole('button', { name: 'Apply trim', exact: true }).click();
+  await audio.getByRole('button', { name: 'Save As', exact: true }).click();
+  const wav = await savedPayload(page, 2);
+  expect(Buffer.from(wav.bytes).subarray(0, 4).toString()).toBe('RIFF');
+  expect(wav.bytes.length).toBeLessThan(original.length);
+  await acknowledge(page, wav, false);
+  await expect(audio.getByRole('alert')).toHaveText('Host write failed');
+  await audio.getByRole('button', { name: 'Save As', exact: true }).click();
+  await acknowledge(page, await savedPayload(page, 3));
+  await expect(audio.getByText('No unsaved changes', { exact: true })).toBeVisible();
+  expect(await audio.evaluate(async element => [...new Uint8Array(await (element as HTMLElement & { file: File }).file.arrayBuffer())])).toEqual([...original]);
+});
+
+test('native PDF tools obey permissions and failed host commits retain annotations and undo', async ({ page }) => {
+  const downloads: string[] = [];
+  page.on('download', download => downloads.push(download.suggestedFilename()));
+  await startEditingEmbed(page, { pdf: ['annotation'] });
+  const original = await readFile(new URL('./fixtures/test.pdf', import.meta.url));
+  await openEmbeddedFile(page, 'test.pdf', original);
+  const pdf = page.frameLocator('iframe').locator('pdf-viewer');
+  const toolbar = pdf.locator('pdf-toolbar');
+  await expect(pdf.locator('pdf-pages canvas').first()).toBeVisible({ timeout: 15000 });
+  await openToolbarMenu(toolbar, 'Actions');
+  await toolbar.getByRole('button', { name: 'Edit', exact: true }).click();
+  for (const name of ['Fill Form', 'Extract', 'Add Stamp']) await expect(toolbar.getByRole('button', { name, exact: true })).toBeHidden();
+  const panel = pdf.locator('pdf-editor');
+  await panel.getByRole('button', { name: 'Pencil', exact: true }).click();
+  const canvas = (await pdf.locator('pdf-pages canvas').first().boundingBox())!;
+  const x = canvas.x + canvas.width / 4, y = canvas.y + canvas.height / 4;
+  await page.mouse.move(x, y); await page.mouse.down();
+  await page.mouse.move(x + 40, y + 30, { steps: 5 }); await page.mouse.up();
+  await expect(panel.getByRole('button', { name: 'Undo', exact: true })).toBeEnabled();
+  await toolbar.getByRole('button', { name: 'Exit', exact: true }).click();
+  const warning = toolbar.getByRole('dialog');
+  await warning.getByRole('button', { name: 'Commit', exact: true }).click();
+  const save = await savedPayload(page);
+  expect(Buffer.from(save.bytes).subarray(0, 4).toString()).toBe('%PDF');
+  expect(Buffer.from(save.bytes)).not.toEqual(original);
+  await expect(warning.getByRole('button', { name: 'Commit', exact: true })).toBeDisabled();
+  await acknowledge(page, save, false);
+  await expect(warning.getByRole('alert')).toHaveText('Host write failed');
+  await expect(warning).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Undo', exact: true })).toBeEnabled();
+  await warning.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await toolbar.getByRole('button', { name: 'Commit', exact: true }).click();
+  await acknowledge(page, await savedPayload(page, 2));
+  await expect(pdf.locator('pdf-editor')).toBeHidden();
+  await expect(toolbar.getByRole('button', { name: 'Edit', exact: true })).toBeVisible();
+  await sendMessage(page, { type: 'configure', requestId: 'pdf-forms', editing: { enabled: true, viewers: { pdf: ['form'] } } });
+  expect((await waitMessage(page, 'configure-result', 'pdf-forms')).ok).toBe(true);
+  await toolbar.getByRole('button', { name: 'Edit', exact: true }).click();
+  await expect(toolbar.getByRole('button', { name: 'Fill Form', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  const annotation = toolbar.getByRole('button', { name: 'Annotation', exact: true, includeHidden: true });
+  await expect(annotation).toBeHidden();
+  await annotation.evaluate(element => (element as HTMLButtonElement).click());
+  await expect(toolbar.getByRole('button', { name: 'Fill Form', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  expect(await pdf.evaluate(async element => [...new Uint8Array(await (element as HTMLElement & { file: File }).file.arrayBuffer())])).toEqual([...original]);
+  expect(downloads).toEqual([]);
+});
+
+test('byte edits and WAT compilation use host acknowledgment without modifying original files', async ({ page }) => {
+  await startEditingEmbed(page, { hex: ['bytes'], binary: ['bytes'], wasm: ['source'] });
+  const originalBytes = Buffer.from([0xef, 0xbb, 0xbf, 0xff, 0x80, 0]);
+  await openEmbeddedFile(page, 'bytes.bin', originalBytes);
+  const table = page.frameLocator('iframe').locator('table-editor');
+  await enterEditing(table);
+  await table.getByRole('textbox', { name: 'Byte 0x00000000', exact: true }).fill('AB');
+  await table.getByRole('button', { name: 'Save As', exact: true }).click();
+  const bytes = await savedPayload(page);
+  expect(bytes.bytes).toEqual([0xab, ...originalBytes.subarray(1)]);
+  await acknowledge(page, bytes);
+  await expect(table.getByText('No unsaved changes', { exact: true })).toBeVisible();
+  expect(await table.evaluate(async element => [...new Uint8Array(await (element as HTMLElement & { file: File }).file.arrayBuffer())])).toEqual([...originalBytes]);
+  const originalWasm = Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]);
+  await openEmbeddedFile(page, 'module.wasm', originalWasm, 'wasm-file');
+  const session = page.frameLocator('iframe').locator('source-editor');
+  await enterEditing(session);
+  const editor = session.getByRole('textbox', { name: 'Source editor', exact: true });
+  await editor.press('ControlOrMeta+a');
+  await page.keyboard.insertText('(module (func (export "answer") (result i32) i32.const 7))');
+  await session.getByRole('button', { name: 'Save As', exact: true }).click();
+  const wasm = await savedPayload(page, 2);
+  const binary = new Uint8Array(wasm.bytes);
+  expect(WebAssembly.validate(binary)).toBe(true);
+  expect(WebAssembly.Module.exports(new WebAssembly.Module(binary))).toEqual([{ name: 'answer', kind: 'function' }]);
+  await acknowledge(page, wasm, false);
+  await expect(session.getByRole('alert')).toHaveText('Host write failed');
+  await expect(editor).toContainText('i32.const 7');
+  await session.getByRole('button', { name: 'Save As', exact: true }).click();
+  await acknowledge(page, await savedPayload(page, 3));
+  await expect(session.getByText('No unsaved changes', { exact: true })).toBeVisible();
+  expect(await session.evaluate(async element => [...new Uint8Array(await (element as HTMLElement & { file: File }).file.arrayBuffer())])).toEqual([...originalWasm]);
+});
+
+test('embedded clipboard children cannot bypass read-only or container editing permissions', async ({ page }) => {
+  await mountEmbed(page, new URLSearchParams({ embed: '1', parentOrigin }));
+  await waitMessage(page, 'ready');
+  const source = JSON.stringify({ formats: [{ type: 'application/json', label: 'JSON', data: '{"child":true}', viewer: 'json' }], images: [] });
+  await openEmbeddedFile(page, 'nested.clipboard', Buffer.from(source));
+  const frame = page.frameLocator('iframe');
+  const child = frame.locator('clipboard-viewer file-viewer');
+  await expect(child.locator('tree-viewer')).toContainText('child');
+  await expect(frame.getByRole('button', { name: 'Edit', exact: true, includeHidden: true })).toHaveCount(0);
+  await sendMessage(page, { type: 'configure', requestId: 'container-only', editing: { enabled: true, viewers: { clipboard: ['source'], tree: ['source', 'json'] } } });
+  expect((await waitMessage(page, 'configure-result', 'container-only')).ok).toBe(true);
+  await expect(frame.locator('file-viewer > source-editor').first().getByRole('button', { name: 'Edit', exact: true })).toBeVisible();
+  await expect(child.locator('source-editor')).toHaveCount(0);
+  await expect(child.getByRole('button', { name: 'Edit', exact: true, includeHidden: true })).toHaveCount(0);
+});
+
+test('PDF read-mode copies and extraction use host saving without local downloads', async ({ page }) => {
+  const downloads: string[] = [];
+  page.on('download', download => downloads.push(download.suggestedFilename()));
+  await startEditingEmbed(page, { pdf: ['extract'] });
+  await openEmbeddedFile(page, 'test.pdf', await readFile(new URL('./fixtures/test.pdf', import.meta.url)));
+  const pdf = page.frameLocator('iframe').locator('pdf-viewer');
+  const toolbar = pdf.locator('pdf-toolbar');
+  await expect(pdf.locator('pdf-pages canvas').first()).toBeVisible({ timeout: 15000 });
+  await toolbar.getByRole('button', { name: 'Save As', exact: true }).click();
+  const copy = await savedPayload(page);
+  expect(Buffer.from(copy.bytes).subarray(0, 4).toString()).toBe('%PDF');
+  await acknowledge(page, copy);
+  await expect(toolbar.getByRole('button', { name: 'Edit', exact: true })).toBeEnabled();
+  await toolbar.getByRole('button', { name: 'Edit', exact: true }).click();
+  await expect(toolbar.getByRole('button', { name: 'Annotation', exact: true })).toBeHidden();
+  const panel = pdf.locator('pdf-editor');
+  await panel.getByRole('checkbox').first().check();
+  await panel.getByRole('button', { name: 'Extract Pages', exact: true }).click();
+  const extracted = await savedPayload(page, 2);
+  expect(extracted.name).toBe('test-extracted.pdf');
+  expect(Buffer.from(extracted.bytes).subarray(0, 4).toString()).toBe('%PDF');
+  await acknowledge(page, extracted);
+  await expect(panel.getByRole('button', { name: 'Extract Text', exact: true })).toBeEnabled();
+  await panel.getByRole('button', { name: 'Extract Text', exact: true }).click();
+  const text = await savedPayload(page, 3);
+  expect(text.name).toBe('test-extracted.txt');
+  expect(text.bytes.length).toBeGreaterThan(0);
+  await acknowledge(page, text);
+  await expect(panel).toBeVisible();
+  expect(downloads).toEqual([]);
+});
 
 test('links to the official specification and runs its file replacement example', async ({ page }) => {
   await page.goto(viewerOrigin);
@@ -89,6 +536,23 @@ test('links to the official specification and runs its file replacement example'
   await expect(page.getByRole('status')).toHaveText('Accepted file: replacement.json');
   await expect(frame.locator('tree-viewer')).toContainText('replacement');
   await expect(frame.locator('tree-viewer')).not.toContainText('first');
+  const session = frame.locator('source-editor');
+  await enterEditing(session, 'source');
+  const editor = session.getByRole('textbox', { name: 'Source editor', exact: true });
+  await editor.press('ControlOrMeta+a');
+  await page.keyboard.insertText('{"replacement":"saved"}');
+  await session.getByRole('button', { name: 'Save As', exact: true }).click();
+  await expect(page.getByRole('status')).toHaveText('Saved edited file: replacement.json');
+  expect(await page.evaluate(() => new Promise<string>((resolve, reject) => {
+    const request = indexedDB.open('webexplorer-edits', 1);
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const db = request.result;
+      const read = db.transaction('files').objectStore('files').getAll();
+      read.onerror = () => { db.close(); reject(read.error); };
+      read.onsuccess = async () => { db.close(); resolve(await (read.result[0] as File).text()); };
+    };
+  }))).toBe('{"replacement":"saved"}');
 });
 
 test('opens transferred file data from the configured iframe parent', async ({ page }) => {

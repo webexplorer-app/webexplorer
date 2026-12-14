@@ -85,6 +85,7 @@ export class ClipboardViewer extends LocalizedLitElement {
 
   @property({ attribute: false })
   file: File | null = null;
+  @property({ attribute: false }) embedded = false;
 
   @state()
   private clipboardData: ClipboardData | null = null;
@@ -224,7 +225,7 @@ export class ClipboardViewer extends LocalizedLitElement {
 
         <div class="format-content">
           ${activeFile
-            ? html`<file-viewer .file=${activeFile}></file-viewer>`
+            ? html`<file-viewer .file=${activeFile} .embeddedChild=${this.embedded}></file-viewer>`
             : nothing
           }
         </div>
