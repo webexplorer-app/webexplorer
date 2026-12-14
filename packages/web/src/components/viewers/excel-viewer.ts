@@ -3,6 +3,7 @@ import { customElement, property, state } from 'lit/decorators.js';
 import { LocalizedLitElement } from '../localized-element';
 import * as XLSX from 'xlsx';
 import { t } from '../../common/Localization';
+import { viewerToolbar } from '../viewer-toolbar';
 
 interface SheetData {
   name: string;
@@ -110,6 +111,10 @@ export class ExcelViewer extends LocalizedLitElement {
   private activeSheet = 0;
 
   @state()
+  private rowPage = 0;
+  private readonly pageSize = 1000;
+
+  @state()
   private loading = true;
 
   @state()
@@ -141,6 +146,7 @@ export class ExcelViewer extends LocalizedLitElement {
       });
       
       this.activeSheet = 0;
+      this.rowPage = 0;
       this.loading = false;
     } catch (e) {
       console.error('Failed to load Excel file:', e);
@@ -174,15 +180,28 @@ export class ExcelViewer extends LocalizedLitElement {
 
     const currentSheet = this.sheets[this.activeSheet];
     const maxCols = currentSheet?.data.reduce((max, row) => Math.max(max, row.length), 0) || 0;
+    const rowCount = currentSheet?.data.length ?? 0;
+    const startRow = this.rowPage * this.pageSize;
 
     return html`
       <div class="excel-viewer">
+        ${rowCount > this.pageSize ? viewerToolbar({
+          navigation: html`<label>${t('rows', 'Rows')}
+            <select class="ui-control" aria-label=${t('rows', 'Rows')}
+              .value=${String(this.rowPage)}
+              @change=${(event: Event) => { this.rowPage = Number((event.target as HTMLSelectElement).value); }}>
+              ${Array.from({ length: Math.ceil(rowCount / this.pageSize) }, (_, index) => html`
+                <option value=${String(index)}>${index * this.pageSize + 1}-${Math.min((index + 1) * this.pageSize, rowCount)}</option>
+              `)}
+            </select>
+          </label>`,
+        }) : null}
         ${this.sheets.length > 1 ? html`
           <div class="sheet-tabs">
             ${this.sheets.map((sheet, index) => html`
               <button 
                 class="sheet-tab ${index === this.activeSheet ? 'active' : ''}"
-                @click=${() => this.activeSheet = index}
+                @click=${() => { this.activeSheet = index; this.rowPage = 0; }}
               >
                 ${sheet.name}
               </button>
@@ -202,9 +221,9 @@ export class ExcelViewer extends LocalizedLitElement {
                 </tr>
               </thead>
               <tbody>
-                ${currentSheet.data.map((row, rowIndex) => html`
+                ${currentSheet.data.slice(startRow, startRow + this.pageSize).map((row, rowIndex) => html`
                   <tr>
-                    <td class="row-number">${rowIndex + 1}</td>
+                    <td class="row-number">${startRow + rowIndex + 1}</td>
                     ${Array.from({ length: maxCols }, (_, colIndex) => html`
                       <td>${row[colIndex] ?? ''}</td>
                     `)}

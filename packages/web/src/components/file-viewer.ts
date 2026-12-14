@@ -1,5 +1,6 @@
 import { html, css } from 'lit';
 import { StyledLitElement } from './styled-element';
+import { editingDraftFor } from './editing-draft';
 import { customElement, property, state } from 'lit/decorators.js';
 import { detectMimeType, mimeType } from '../common/file';
 import { getFileTypeByMime, getFileTypeByExtension } from '../common/supported-types';
@@ -98,6 +99,16 @@ export class FileViewer extends StyledLitElement {
 
   @state()
   private previewFile: File | null = null;
+  // Retain saved bytes without rendering hidden previews (which may contact external services).
+  private retainedFile: File | null = null;
+  private editorFile: File | null = null;
+
+  get draftSession() {
+    return editingDraftFor(this.renderRoot.querySelector('source-editor, table-editor, image-editor, audio-editor, pdf-viewer'));
+  }
+
+  get currentFile() { return this.retainedFile ?? this.previewFile ?? this.file; }
+  get readyForSnapshot() { return this.viewerLoaded; }
 
   private supportsSourceEditing() {
     return ['flow', 'code', 'tree', 'markdown', 'naodoc', 'mermaid', 'graphviz', 'plantuml',
@@ -156,12 +167,19 @@ export class FileViewer extends StyledLitElement {
   connectedCallback() {
     super.connectedCallback();
     this.addEventListener('viewer-selected', this.handleViewerSelected as EventListener);
+    this.addEventListener('editing-file-saved', this.handleSavedFile as EventListener);
   }
 
   disconnectedCallback() {
     super.disconnectedCallback();
     this.removeEventListener('viewer-selected', this.handleViewerSelected as EventListener);
+    this.removeEventListener('editing-file-saved', this.handleSavedFile as EventListener);
   }
+
+  private handleSavedFile = (event: CustomEvent<File>) => {
+    event.stopPropagation();
+    this.retainedFile = event.detail;
+  };
 
   private handleViewerSelected = (e: CustomEvent<{ viewerId: string; viewer: string; lazyLoad: boolean }>) => {
     e.stopPropagation();
@@ -193,10 +211,14 @@ export class FileViewer extends StyledLitElement {
       this.viewerLoaded = false;
       this.viewerType = 'default';
       this.previewFile = null;
+      this.retainedFile = null;
+      this.editorFile = this.file;
       
       if (this.file) {
         void this.determineViewer();
       }
+    } else if (!this.draftSession) {
+      this.editorFile = this.currentFile;
     }
   }
 
@@ -343,34 +365,34 @@ export class FileViewer extends StyledLitElement {
       return html`<loading-spinner></loading-spinner>`;
     }
 
-    if (!this.editingFeatures.length) return this.renderViewer(this.previewFile ?? this.file);
+    if (!this.editingFeatures.length) return this.renderViewer(this.currentFile ?? this.file);
     if (this.supportsTableEditing()) return html`
-      <table-editor .file=${this.file} .format=${this.viewerType}
+      <table-editor .file=${this.editorFile} .format=${this.viewerType}
         .editingFeatures=${this.editingFeatures} .saveFile=${this.fileSaver}
-        @source-preview=${(event: CustomEvent<{ file: File }>) => { event.stopPropagation(); this.previewFile = event.detail.file; }}>
+        @source-preview=${(event: CustomEvent<{ file: File }>) => { event.stopPropagation(); this.retainedFile = this.previewFile = event.detail.file; }}>
         ${this.renderViewer(this.previewFile ?? this.file)}
       </table-editor>
     `;
     if (this.supportsRasterEditing()) return html`
-      <image-editor .file=${this.file}
+      <image-editor .file=${this.editorFile}
         .editingFeatures=${this.editingFeatures} .saveFile=${this.fileSaver}
-        @source-preview=${(event: CustomEvent<File>) => { event.stopPropagation(); this.previewFile = event.detail; }}>
+        @source-preview=${(event: CustomEvent<File>) => { event.stopPropagation(); this.retainedFile = this.previewFile = event.detail; }}>
         ${this.renderViewer(this.previewFile ?? this.file)}
       </image-editor>
     `;
     if (this.supportsAudioEditing()) return html`
-      <audio-editor .file=${this.file}
+      <audio-editor .file=${this.editorFile}
         .editingFeatures=${this.editingFeatures} .saveFile=${this.fileSaver}
-        @source-preview=${(event: CustomEvent<File>) => { event.stopPropagation(); this.previewFile = event.detail; }}>
+        @source-preview=${(event: CustomEvent<File>) => { event.stopPropagation(); this.retainedFile = this.previewFile = event.detail; }}>
         ${this.renderViewer(this.previewFile ?? this.file)}
       </audio-editor>
     `;
     if (this.supportsSourceEditing()) return html`
-      <source-editor .file=${this.file} .format=${this.viewerType} .darkMode=${this.darkMode}
+      <source-editor .file=${this.editorFile} .format=${this.viewerType} .darkMode=${this.darkMode}
         .editingFeatures=${this.editingFeatures} .saveFile=${this.fileSaver}
         @source-preview=${(event: CustomEvent<File>) => {
           event.stopPropagation();
-          this.previewFile = event.detail;
+          this.retainedFile = this.previewFile = event.detail;
         }}>
         ${this.renderViewer(this.previewFile ?? this.file)}
       </source-editor>

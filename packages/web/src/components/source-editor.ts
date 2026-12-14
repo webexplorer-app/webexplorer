@@ -11,6 +11,7 @@ import { javascript } from '@codemirror/lang-javascript';
 import { LocalizedLitElement } from './localized-element';
 import { toolbarButton, toolbarSelect, viewerToolbar } from './viewer-toolbar';
 import { EditingExitController } from './editing-exit';
+import { EditingDraftController } from './editing-draft';
 import { t } from '../common/Localization';
 import { parseNaoDocument } from '../common/naodoc';
 import { compileFlow } from '../common/flow';
@@ -55,6 +56,14 @@ export class SourceEditor extends LocalizedLitElement {
   private revision = 0;
   private modeRevision = 0;
   private removeProtection: (() => void) | null = null;
+  readonly draftSync = new EditingDraftController(this,
+    () => ({ file: this.file, key: this.started ? this.draft : this.file, dirty: this.dirty, busy: this.loading }),
+    async () => {
+      if (!this.file) throw new Error('No source file is available.');
+      if (!this.started) return this.file;
+      if (this.format === 'wasm') return (await import('../common/wasm-editing')).compileWasm(this.draft, this.file);
+      return this.draftFile();
+    });
   private exit = new EditingExitController(this, {
     dirty: () => this.dirty,
     busy: () => this.loading,
@@ -124,6 +133,7 @@ export class SourceEditor extends LocalizedLitElement {
           if (update.docChanged) {
             this.draft = update.state.sliceDoc();
             this.dirty = this.draft !== this.baseline;
+            this.draftSync.refresh();
             this.error = this.notice = '';
             if (this.structuredMode) this.requestUpdate();
           }
@@ -333,7 +343,7 @@ export class SourceEditor extends LocalizedLitElement {
       this.dirty = false;
       this.error = '';
       this.notice = notice;
-      if (!this.editing) this.publishPreview(file);
+      this.draftSync.saved(file);
       return true;
     } catch (error) { if (revision === this.revision) this.reportError(error); return false; }
     finally { if (revision === this.revision) this.loading = false; }
@@ -355,7 +365,7 @@ export class SourceEditor extends LocalizedLitElement {
         this.baseline = draft;
         this.dirty = false;
         this.notice = notice;
-        if (!this.editing) this.publishPreview(file);
+        this.draftSync.saved(file);
       } else {
         this.publishPreview(file);
         this.editing = false;

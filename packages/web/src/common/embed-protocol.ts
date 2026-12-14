@@ -11,7 +11,8 @@ export const EMBED_PROTOCOL_VERSION = 1;
 export const MAX_EMBED_FILE_SIZE = 200 * 1024 * 1024;
 export const EMBED_SAVE_TIMEOUT_MS = 60000;
 
-export type EmbedErrorCode = 'invalid-request' | 'invalid-file' | 'file-too-large' | 'editing-busy';
+export type EmbedErrorCode = 'invalid-request' | 'invalid-file' | 'file-too-large' | 'editing-busy'
+  | 'no-file' | 'revision-conflict' | 'snapshot-failed';
 
 export class EmbedRequestError extends Error {
   constructor(public readonly code: EmbedErrorCode, message: string) {
@@ -57,7 +58,10 @@ function validateEnvelope(value: unknown, type: string): asserts value is Record
 
 export function parseEmbedOpenFileRequest(value: unknown): { requestId: string; file: File } {
   validateEnvelope(value, 'open-file');
+  return { requestId: value.requestId, file: parseFilePayload(value) };
+}
 
+function parseFilePayload(value: Record<string, unknown>): File {
   const suppliedFile = value.file;
   const suppliedData = value.data;
   const hasFile = suppliedFile instanceof File;
@@ -74,7 +78,7 @@ export function parseEmbedOpenFileRequest(value: unknown): { requestId: string; 
     const file = name === suppliedFile.name && type === suppliedFile.type
       ? suppliedFile
       : new File([suppliedFile], name, { type, lastModified: suppliedFile.lastModified });
-    return { requestId: value.requestId, file };
+    return file;
   }
 
   if (!(suppliedData instanceof ArrayBuffer) && !(suppliedData instanceof Uint8Array && suppliedData.buffer instanceof ArrayBuffer)) {
@@ -93,7 +97,28 @@ export function parseEmbedOpenFileRequest(value: unknown): { requestId: string; 
   const lastModified = typeof value.lastModified === 'number' && Number.isFinite(value.lastModified)
     ? value.lastModified
     : Date.now();
-  return { requestId: value.requestId, file: new File([data], name, { type, lastModified }) };
+  return new File([data], name, { type, lastModified });
+}
+
+export function parseEmbedGetFileRequest(value: unknown) {
+  validateEnvelope(value, 'get-file');
+  return { requestId: value.requestId, fileRequestId: validateFileRequestId(value.fileRequestId) };
+}
+
+export function parseEmbedUpdateFileRequest(value: unknown) {
+  validateEnvelope(value, 'update-file');
+  const fileRequestId = validateFileRequestId(value.fileRequestId);
+  if (!Number.isSafeInteger(value.baseRevision) || Number(value.baseRevision) < 0) {
+    throw new EmbedRequestError('invalid-request', 'baseRevision must be a nonnegative safe integer');
+  }
+  return { requestId: value.requestId, fileRequestId, baseRevision: Number(value.baseRevision), file: parseFilePayload(value) };
+}
+
+function validateFileRequestId(value: unknown): string {
+  if (typeof value !== 'string' || value.length < 1 || value.length > 100) {
+    throw new EmbedRequestError('invalid-request', 'A valid fileRequestId is required');
+  }
+  return value;
 }
 
 export function parseEmbedConfigureRequest(value: unknown): { requestId: string; styles: EmbedStyles; editing?: EmbedEditingConfiguration } {

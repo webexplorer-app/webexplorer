@@ -3,6 +3,7 @@ import { customElement, property, state } from 'lit/decorators.js';
 import { LocalizedLitElement } from './localized-element';
 import { toolbarButton, viewerToolbar } from './viewer-toolbar';
 import { EditingExitController } from './editing-exit';
+import { EditingDraftController } from './editing-draft';
 import { t } from '../common/Localization';
 import { confirmDiscardChanges, persistEditedFile, MAX_EDIT_BYTES, protectUnsavedChanges, type SaveFileHandler } from '../common/editing';
 import { hasEditingFeature, type EditingFeature } from '../common/editing-features';
@@ -46,6 +47,20 @@ export class TableEditor extends LocalizedLitElement {
   private revision = 0;
   private pending: { row: number; column: number; kind: CellKind; text: string } | null = null;
   private removeProtection: (() => void) | null = null;
+  readonly draftSync = new EditingDraftController(this,
+    () => ({ file: this.file, key: this.pending ?? this.history[this.index], dirty: this.dirty, busy: this.busy }),
+    async () => {
+      const file = this.history[this.index] ?? this.file;
+      if (!file) throw new Error('No table file is available.');
+      if (!this.pending) return file;
+      const pending = { ...this.pending };
+      const candidate = await this.openDocument(file);
+      try {
+        candidate.grid(this.table, this.startRow);
+        candidate.update(this.table, pending.row, pending.column, pending.kind, pending.text);
+        return candidate.file();
+      } finally { candidate.close(); }
+    });
   private exit = new EditingExitController(this, {
     dirty: () => this.dirty,
     busy: () => this.busy,
@@ -244,6 +259,7 @@ export class TableEditor extends LocalizedLitElement {
       this.dirty = false;
       this.error = '';
       this.notice = notice;
+      this.draftSync.saved(file);
       return true;
     } catch (error) { if (revision === this.revision) this.error = error instanceof Error ? error.message : String(error); return false; }
     finally { if (revision === this.revision) this.busy = false; }
@@ -266,6 +282,7 @@ export class TableEditor extends LocalizedLitElement {
     const current = this.grid?.rows[row - (this.grid.rowOffset ?? 0)]?.[column];
     this.pending = current?.text === text && current.kind === kind ? null : { row, column, kind, text };
     this.dirty = this.index !== this.savedIndex || this.pending !== null;
+    this.draftSync.refresh();
   }
 
   private async movePage(direction: number) {

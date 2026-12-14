@@ -34,6 +34,7 @@
       <li><a href="#messages">Message contract</a></li>
       <li><a href="#open-file">Opening and replacing files</a></li>
       <li><a href="#configure">Appearance</a></li>
+      <li><a href="#synchronization">Host and AI editing</a></li>
       <li><a href="#errors">Errors and limitations</a></li>
     </ul>
   </nav>
@@ -207,7 +208,11 @@
         // Other viewer IDs and feature lists are included in the actual message.
       }
     },
-    saving: { mode: 'host', timeoutMs: 60000 }
+    saving: { mode: 'host', timeoutMs: 60000 },
+    synchronization: {
+      notifications: 'file-changed', snapshot: 'get-file',
+      update: 'update-file', revisionChecked: true
+    }
   }
 }</code></pre>
       <p><code>ready</code> has no <code>requestId</code>. It indicates the message listener
@@ -263,6 +268,7 @@ iframe.contentWindow.postMessage({
   protocol: 'webexplorer', version: 1, type: 'open-file-result',
   requestId: 'file-1',
   ok: true,
+  fileRequestId: 'file-1', revision: 0,
   file: { name: 'example.json', size: 16, type: 'application/json' }
 }</code></pre>
       <p><code>file</code> describes the accepted, normalized file. <code>ok: true</code>
@@ -358,6 +364,7 @@ iframe.contentWindow.postMessage({
   requestId: 'unique-save-id',
   fileRequestId: 'file-1',
   viewer: 'flow',
+  revision: 4,
   file: editedFile // Structured-cloned File, not JSON or a transfer-list item.
 }</code></pre>
       <p>Save As, the save shortcut, or the unsaved Exit dialog sends this request instead
@@ -394,8 +401,155 @@ iframe.contentWindow.postMessage({
           acknowledgment; reloading loses unsaved in-memory edits.</li>
       </ul>
     </section>
+    <section id="synchronization">
+      <h2>7. Host and AI editing: current drafts and external updates</h2>
+      <p>These additive version-1 messages let a host chatbox read the latest draft,
+        ask its own AI/service to edit it, and reload the result without overwriting newer
+        viewer edits. No AI is run by Web Explorer. Check
+        <code>ready.capabilities.synchronization</code> before using these messages.
+        The existing exact origin/source checks, file payload validation and 200 MiB limit apply.</p>
+      <p>Native WebViews can serve an HTTP(S) host page containing the iframe and bridge
+        these messages to their native chat UI. This does not add a native WebView messaging
+        adapter: top-level WebViews, opaque origins and JSON/base64-only bridges are not
+        directly supported. Convert native data to browser <code>File</code> or bytes in
+        the trusted host page; never relax the origin checks.</p>
+      <h3>Viewer &rarr; host: <code>file-changed</code></h3>
+      <pre><code>{
+  protocol: 'webexplorer', version: 1, type: 'file-changed',
+  fileRequestId: 'file-1', revision: 4, dirty: true
+}</code></pre>
+      <p>Notifications contain no bytes and require no acknowledgment. They are emitted
+        when the current draft or saved/dirty state changes, including undo/redo/discard
+        and accepted host updates. Rendering can coalesce notifications; revisions are opaque,
+        monotonically increasing safe integers within one accepted <code>open-file</code>
+        session, starting at zero. They are not content hashes and can advance when a save
+        establishes a baseline without changing bytes. Use the revision in the snapshot
+        response as the base for AI work, not the most recently received notification.</p>
+      <h3>Host &rarr; viewer: <code>get-file</code></h3>
+      <pre><code>{
+  protocol: 'webexplorer', version: 1, type: 'get-file',
+  requestId: 'snapshot-1', fileRequestId: 'file-1'
+}
+// Viewer response:
+{
+  protocol: 'webexplorer', version: 1, type: 'get-file-result',
+  requestId: 'snapshot-1', fileRequestId: 'file-1', ok: true,
+  revision: 4, dirty: true, file: currentDraftFile
+}</code></pre>
+      <ul>
+        <li>The structured-cloned <code>File</code> includes the current draft, not just
+          the last host save or original input. This also works for read-only files.
+          A snapshot does not save, download, clear dirty state, consume undo, change focus,
+          or trigger a <code>save-request</code>.</li>
+        <li>Sources include current UTF-8 text even if JSON/XML/Flow is temporarily invalid.
+          WAT is compiled to WASM; invalid WAT fails explicitly. Notebook/JSON/Flow visual
+          edits are included once applied to their shared source. Unapplied property fields,
+          resize/crop settings and trim ranges are not edits until Apply is pressed.</li>
+        <li>Focused pending table/byte cells are included without requiring blur or adding
+          an undo entry. Invalid numeric/byte values or database constraints return
+          <code>snapshot-failed</code>, leaving the input unchanged. Tables/databases export
+          the entire file, not just visible rows. PNG/JPEG and WAV use their existing
+          export semantics; pending PDF annotations/forms are exported through a temporary
+          document without committing the live operation stack.</li>
+        <li>Initializing, saving, or concurrent synchronization returns <code>editing-busy</code>.
+          If the draft changes during asynchronous export, <code>revision-conflict</code>
+          is returned instead of a mislabeled snapshot. Retry by requesting a fresh snapshot.</li>
+      </ul>
+      <h3>Host &rarr; viewer: <code>update-file</code></h3>
+      <pre><code>{
+  protocol: 'webexplorer', version: 1, type: 'update-file',
+  requestId: 'ai-update-1', fileRequestId: 'file-1', baseRevision: 4,
+  file: aiEditedFile // Or data + name + optional mimeType/lastModified.
+}
+// Viewer response:
+{
+  protocol: 'webexplorer', version: 1, type: 'update-file-result',
+  requestId: 'ai-update-1', fileRequestId: 'file-1', ok: true,
+  revision: 5, dirty: false,
+  file: { name: 'workflow.flow', size: 120, type: 'text/plain' }
+}</code></pre>
+      <ul>
+        <li><code>fileRequestId</code> must match the current accepted open-file request.
+          <code>baseRevision</code> must be a nonnegative safe integer equal to the current
+          revision. Missing/invalid revisions are rejected; stale revisions or another file
+          session return <code>revision-conflict</code> without modifying the current draft.</li>
+        <li>A matching update explicitly replaces the entire draft, including unsaved edits;
+          no discard dialog is shown. It resets local undo/selection and establishes the
+          supplied File as the clean baseline. The host is responsible for preserving or
+          persisting that baseline. This is full replacement, not a patch/merge.</li>
+        <li>The file session ID and editing permissions remain unchanged; the revision advances.
+          The filename/type may change and the appropriate viewer is reselected.
+          Pending saves and in-progress editor operations block updates.
+          Like open-file, success means accepted for selection, not render/parse success.
+          <code>editing-capabilities</code> is re-emitted after viewer selection.</li>
+        <li>On conflict, request the new draft and rerun or merge the AI edit with user
+          involvement. Never substitute a newer revision on an old AI result to force it through.
+          Serialize host requests and enforce your own timeouts. Do not retry mutations
+          automatically: if an update response is lost, inspect current state first.</li>
+        <li><code>open-file</code> still means a new document session and retains its existing
+          dirty-exit protection. Reloading the iframe loses drafts/revisions; wait for ready,
+          reopen from the host, and discard stale snapshot tokens.</li>
+      </ul>
+      <h3>Host chat integration example</h3>
+      <p>Add this script after the quick-start script. Call
+        <code>editWithAI(async file =&gt; editedFile)</code> from your chat handler.
+        The callback receives the full current File and must return a browser File.
+        Your host owns prompting, AI authorization, content handling, persistence and conflict UX.</p>
+      <pre><code id="sync-example-code">let currentFileRequestId = null;
+const syncRequests = new Map();
+
+window.addEventListener('message', event =&gt; {
+  if (event.source !== iframe.contentWindow || event.origin !== viewerUrl.origin) return;
+  const message = event.data;
+  if (!message || message.protocol !== 'webexplorer' || message.version !== 1) return;
+  if (message.type === 'ready') currentFileRequestId = null;
+  if (message.type === 'open-file-result' &amp;&amp; message.ok) {
+    currentFileRequestId = message.fileRequestId;
+  }
+  if (!['get-file-result', 'update-file-result'].includes(message.type)) return;
+  const pendingRequest = syncRequests.get(message.requestId);
+  if (!pendingRequest || pendingRequest.type + '-result' !== message.type) return;
+  syncRequests.delete(message.requestId);
+  clearTimeout(pendingRequest.timer);
+  if (message.ok) pendingRequest.resolve(message);
+  else pendingRequest.reject(new Error(`${message.error.code}: ${message.error.message}`));
+});
+
+function requestViewer(type, payload) {
+  const requestId = crypto.randomUUID();
+  return new Promise((resolve, reject) =&gt; {
+    const timer = setTimeout(() =&gt; {
+      syncRequests.delete(requestId);
+      reject(new Error('Viewer response timed out; inspect state before retrying an update.'));
+    }, 60000);
+    syncRequests.set(requestId, { type, resolve, reject, timer });
+    try {
+      iframe.contentWindow.postMessage({
+        protocol: 'webexplorer', version: 1, type, requestId, ...payload
+      }, viewerUrl.origin);
+    } catch (error) {
+      clearTimeout(timer);
+      syncRequests.delete(requestId);
+      reject(error);
+    }
+  });
+}
+
+async function editWithAI(editFile) {
+  const fileRequestId = currentFileRequestId;
+  if (!fileRequestId) throw new Error('Open a file before asking AI to edit it.');
+  const snapshot = await requestViewer('get-file', { fileRequestId });
+  const file = await editFile(snapshot.file);
+  if (!(file instanceof File)) throw new Error('The host editor must return a File.');
+  if (fileRequestId !== currentFileRequestId) throw new Error('The open file changed.');
+  // Keep the original snapshot revision even if file-changed arrives during AI work.
+  return requestViewer('update-file', {
+    fileRequestId, baseRevision: snapshot.revision, file
+  });
+}</code></pre>
+    </section>
     <section id="errors">
-      <h2>7. Errors and limitations</h2>
+      <h2>8. Errors and limitations</h2>
       <pre><code>{
   protocol: 'webexplorer', version: 1, type: 'open-file-result',
   requestId: 'file-3',
@@ -409,9 +563,14 @@ iframe.contentWindow.postMessage({
         <li><code>invalid-file</code>: invalid file name, MIME type, or file data.</li>
         <li><code>file-too-large</code>: payload exceeds the size limit.</li>
         <li><code>editing-busy</code>: editing-policy changes or file replacement would interrupt edits or a pending save.</li>
+        <li><code>no-file</code>: synchronization was requested before opening a file.</li>
+        <li><code>revision-conflict</code>: another file/revision is current, or an export raced a draft change.</li>
+        <li><code>snapshot-failed</code>: the current draft could not be represented as a File; the draft is retained.</li>
       </ul>
       <p>For <code>configure</code>, failures use <code>configure-result</code>;
-        malformed <code>save-result</code> uses <code>save-result-rejected</code>. Other
+        malformed <code>save-result</code> uses <code>save-result-rejected</code>.
+        Synchronization failures use <code>get-file-result</code> or <code>update-file-result</code>
+        with <code>ok: false</code>, the current <code>fileRequestId</code> (or null) and revision. Other
         rejected messages from the trusted parent use <code>open-file-result</code>,
         including unsupported types. Invalid or absent request IDs are echoed as an empty
         string or truncated to 100 characters. Error messages are human-readable and may

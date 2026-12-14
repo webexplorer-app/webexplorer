@@ -16,6 +16,7 @@ import {
 import { hasEditingFeature, type EditingFeature } from '../../common/editing-features';
 import { persistEditedFile, protectUnsavedChanges, type SaveFileHandler } from '../../common/editing';
 import { t } from '../../common/Localization';
+import { EditingDraftController } from '../editing-draft';
 
 const PDF_EDITING_FEATURES: Record<PdfEditorTool, EditingFeature> = {
   [PdfEditorTool.Annotation]: 'annotation',
@@ -220,6 +221,14 @@ export class PdfViewer extends StyledLitElement {
   private context: PdfApplicationContext | null = null;
   private removeProtection: (() => void) | null = null;
   private revision = 0;
+  readonly draftSync = new EditingDraftController(this,
+    () => ({
+      file: this.file,
+      key: JSON.stringify([this.pdfFile?.id, this.context?.doc?.pages.map(page => this.context!.editor.queryByPageIndex(page.index))]),
+      dirty: this.context?.editor.queryStatus() === 1,
+      busy: this.loading || this.saving || !this.context?.doc || !!this.context.editor.isCommitting,
+    }),
+    () => this.exportDraft());
 
   @state()
   private engine: WebWorkerEngine | null = null;
@@ -314,6 +323,7 @@ export class PdfViewer extends StyledLitElement {
   private enforceEditingPolicy = () => {
     const ctx = this.context;
     if (!ctx) return;
+    this.draftSync.refresh();
     if (ctx.mode === PdfApplicationMode.Edit && !hasEditingFeature(this.editingFeatures, PDF_EDITING_FEATURES[ctx.editor.tool])) {
       const tool = [PdfEditorTool.Annotation, PdfEditorTool.FillForm, PdfEditorTool.Extract, PdfEditorTool.Stamp]
         .find(tool => hasEditingFeature(this.editingFeatures, PDF_EDITING_FEATURES[tool]));
@@ -360,6 +370,36 @@ export class PdfViewer extends StyledLitElement {
     }
   };
 
+  private async exportDraft() {
+    const ctx = this.context;
+    const engine = ctx?.engine;
+    const doc = ctx?.doc;
+    if (!ctx || !engine || !doc) throw new Error('The PDF document is not ready.');
+    let temporary: PdfApplicationContext | null = null;
+    try {
+      let bytes = await taskResult(engine.saveAsCopy(doc));
+      if (ctx.editor.queryStatus() === 1) {
+        temporary = new PdfApplicationContext();
+        temporary.engine = engine;
+        temporary.doc = await taskResult(engine.openDocument({ id: crypto.randomUUID(), name: doc.name, content: bytes }, ctx.password));
+        for (const page of doc.pages) {
+          const targetPage = temporary.doc.pages.find(candidate => candidate.index === page.index);
+          if (!targetPage) throw new Error('The temporary PDF is missing a page.');
+          for (const operation of ctx.editor.queryByPageIndex(page.index)) {
+            temporary.editor.exec({ ...structuredClone(operation), page: targetPage });
+          }
+        }
+        await temporary.editor.commit();
+        bytes = await taskResult(engine.saveAsCopy(temporary.doc));
+      }
+      return new File([bytes], doc.name || this.file!.name, { type: 'application/pdf' });
+    } finally {
+      try {
+        if (temporary?.doc) await taskResult(engine.closeDocument(temporary.doc));
+      } finally { temporary?.destroy(); }
+    }
+  }
+
   private async saveWithHost(kind: 'commit' | 'copy' | 'pages' | 'text') {
     const ctx = this.context;
     const engine = ctx?.engine;
@@ -377,7 +417,6 @@ export class PdfViewer extends StyledLitElement {
     this.renderRoot.querySelector('pdf-toolbar')?.shadowRoot?.querySelector('[data-embed-save-error]')?.remove();
     ctx.editor.isCommitting = true;
     ctx.notify('editor');
-    let temporary: PdfApplicationContext | null = null;
     let committedFile: { id: string; name: string; content: ArrayBuffer } | null = null;
     try {
       let result: File;
@@ -386,23 +425,8 @@ export class PdfViewer extends StyledLitElement {
         result = new File([bytes], `${doc.name.replace(/\.pdf$/i, '')}-extracted.${kind === 'text' ? 'txt' : 'pdf'}`,
           { type: kind === 'text' ? 'text/plain' : 'application/pdf' });
       } else {
-        let bytes = await taskResult(engine.saveAsCopy(doc));
-        if (kind === 'commit') {
-          // Commit only the clone: native commit consumes the operation stack before saving.
-          temporary = new PdfApplicationContext();
-          temporary.engine = engine;
-          temporary.doc = await taskResult(engine.openDocument({ id: crypto.randomUUID(), name: doc.name, content: bytes }, ctx.password));
-          for (const page of doc.pages) {
-            const targetPage = temporary.doc.pages.find(candidate => candidate.index === page.index);
-            if (!targetPage) throw new Error('The temporary PDF is missing a page.');
-            for (const operation of ctx.editor.queryByPageIndex(page.index)) {
-              temporary.editor.exec({ ...structuredClone(operation), page: targetPage });
-            }
-          }
-          await temporary.editor.commit();
-          bytes = await taskResult(engine.saveAsCopy(temporary.doc));
-        }
-        result = new File([bytes], doc.name || original.name, { type: 'application/pdf' });
+        result = kind === 'commit' ? await this.exportDraft()
+          : new File([await taskResult(engine.saveAsCopy(doc))], doc.name || original.name, { type: 'application/pdf' });
       }
       if (!current()) return;
       const notice = await persistEditedFile(result, this.renderRoot, save);
@@ -426,14 +450,6 @@ export class PdfViewer extends StyledLitElement {
         } else this.saveError = message;
       }
     } finally {
-      if (temporary?.doc) {
-        try { await taskResult(engine.closeDocument(temporary.doc)); }
-        catch (error) {
-          console.error('Failed to close temporary PDF:', error);
-          if (current()) this.saveError = t('editing-pdf-cleanup-error', 'Could not close the temporary PDF document.');
-        }
-      }
-      temporary?.destroy();
       if (current()) {
         this.saving = false;
         ctx.editor.isCommitting = false;

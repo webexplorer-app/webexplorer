@@ -1,17 +1,193 @@
 import { expect, test, type Page } from '@playwright/test';
 import { Buffer } from 'node:buffer';
 import { readFile } from 'node:fs/promises';
+import * as XLSX from 'xlsx';
 import { enterEditing, expectPanelSpacing, openToolbarMenu } from './editing-helpers';
-import { parseEmbedConfigureRequest, parseEmbedSaveResult } from '../src/common/embed-protocol';
+import { parseEmbedConfigureRequest, parseEmbedSaveResult, parseEmbedGetFileRequest, parseEmbedUpdateFileRequest } from '../src/common/embed-protocol';
 
 interface EmbedMessage {
   type: string; requestId?: string; fileRequestId?: string; viewer?: string; ok?: boolean;
   file?: File; error?: { code: string; message: string }; supported?: string[]; enabled?: string[];
+  revision?: number; dirty?: boolean;
 }
 type EmbedWindow = typeof window & { embedMessages: EmbedMessage[] };
 
 const parentOrigin = 'http://localhost:5174';
 const viewerOrigin = 'http://localhost:5173';
+
+async function draftSnapshot(page: Page, fileRequestId = 'edited-file') {
+  const requestId = `snapshot-${crypto.randomUUID()}`;
+  await sendMessage(page, { type: 'get-file', requestId, fileRequestId });
+  expect(await waitMessage(page, 'get-file-result', requestId)).toMatchObject({ ok: true, fileRequestId });
+  return page.evaluate(async requestId => {
+    const message = (window as EmbedWindow).embedMessages.find(message => message.requestId === requestId && message.type === 'get-file-result')!;
+    return { revision: message.revision!, dirty: message.dirty!, name: message.file!.name, type: message.file!.type,
+      bytes: [...new Uint8Array(await message.file!.arrayBuffer())] };
+  }, requestId);
+}
+
+test('host snapshots and revision-checked AI updates preserve newer local edits without saving', async ({ page }) => {
+  await startEditingEmbed(page, { markdown: ['source'], tree: ['source'] });
+  await openEmbeddedFile(page, 'draft.md', Buffer.from('# Original'));
+  const session = page.frameLocator('iframe').locator('source-editor');
+  await enterEditing(session);
+  const editor = session.getByRole('textbox', { name: 'Source editor', exact: true });
+  await editor.fill('# Local draft');
+  const first = await draftSnapshot(page);
+  expect(first).toMatchObject({ dirty: true, name: 'draft.md' });
+  expect(Buffer.from(first.bytes).toString()).toBe('# Local draft');
+  await expect(session.getByRole('button', { name: 'Undo', exact: true })).toBeEnabled();
+  await expect(session.getByText('Unsaved changes', { exact: true })).toBeVisible();
+  await editor.press('End');
+  await page.keyboard.insertText(' newer');
+  await sendMessage(page, { type: 'update-file', requestId: 'stale-ai', fileRequestId: 'edited-file',
+    baseRevision: first.revision, data: new TextEncoder().encode('# Stale AI'), name: 'draft.md' });
+  expect(await waitMessage(page, 'update-file-result', 'stale-ai')).toMatchObject({ ok: false, error: { code: 'revision-conflict' } });
+  await expect(editor).toContainText('newer');
+  const second = await draftSnapshot(page);
+  expect(second.revision).toBeGreaterThan(first.revision);
+  await page.locator('iframe').evaluate((iframe: HTMLIFrameElement, revision) => {
+    iframe.contentWindow!.postMessage({ protocol: 'webexplorer', version: 1, type: 'update-file', requestId: 'ai',
+      fileRequestId: 'edited-file', baseRevision: revision, file: new File(['# AI revision'], 'draft.md', { type: 'text/markdown' }) }, 'http://localhost:5173');
+  }, second.revision);
+  const accepted = await waitMessage(page, 'update-file-result', 'ai');
+  expect(accepted).toMatchObject({ ok: true, dirty: false, fileRequestId: 'edited-file' });
+  expect(accepted.revision).toBeGreaterThan(second.revision);
+  await expect(page.frameLocator('iframe').locator('markdown-viewer')).toContainText('AI revision', { timeout: 15000 });
+  const updated = await draftSnapshot(page);
+  expect(updated).toMatchObject({ dirty: false, revision: accepted.revision });
+  expect(Buffer.from(updated.bytes).toString()).toBe('# AI revision');
+  await enterEditing(session);
+  await expect(session.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled();
+  await editor.fill('# After AI');
+  const third = await draftSnapshot(page);
+  expect(third.revision).toBeGreaterThan(updated.revision);
+  expect(await page.evaluate(() => (window as EmbedWindow).embedMessages.filter(message => message.type === 'save-request'))).toEqual([]);
+  expect(await page.evaluate(() => (window as EmbedWindow).embedMessages.filter(message => message.type === 'file-changed')
+    .map(message => message.revision))).toContain(third.revision);
+});
+
+test('snapshots retain invalid text and pending cells without changing the saved baseline', async ({ page }) => {
+  await startEditingEmbed(page, { tree: ['source'], csv: ['cells'], excel: ['cells'] });
+  await openEmbeddedFile(page, 'draft.json', Buffer.from('{"value":1}'));
+  const source = page.frameLocator('iframe').locator('source-editor');
+  await enterEditing(source);
+  await source.getByRole('textbox', { name: 'Source editor', exact: true }).fill('{unfinished');
+  expect(Buffer.from((await draftSnapshot(page)).bytes).toString()).toBe('{unfinished');
+  await source.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(source.getByText('No unsaved changes', { exact: true })).toBeVisible();
+  await openEmbeddedFile(page, 'cells.csv', Buffer.from('name,value\nfirst,old\n'), 'csv');
+  const table = page.frameLocator('iframe').locator('table-editor');
+  await enterEditing(table);
+  const cell = table.getByRole('textbox', { name: 'B2', exact: true });
+  await cell.fill('pending without blur');
+  const pending = await draftSnapshot(page, 'csv');
+  expect(Buffer.from(pending.bytes).toString()).toBe('name,value\nfirst,pending without blur\n');
+  await expect(cell).toBeFocused();
+  await expect(cell).toHaveValue('pending without blur');
+  await expect(table.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled();
+  await table.getByRole('button', { name: 'Save As', exact: true }).click();
+  const saved = await savedPayload(page);
+  expect(saved.bytes).toEqual(pending.bytes);
+  await acknowledge(page, saved);
+  await expect(table.getByText('No unsaved changes', { exact: true })).toBeVisible();
+  await sendMessage(page, { type: 'configure', requestId: 'snapshot-read-only', editing: { enabled: false } });
+  expect(await waitMessage(page, 'configure-result', 'snapshot-read-only')).toMatchObject({ ok: true });
+  await expect(table).toHaveCount(0);
+  const readonly = await draftSnapshot(page, 'csv');
+  expect(readonly.bytes).toEqual(saved.bytes);
+  await sendMessage(page, { type: 'configure', requestId: 'snapshot-edit-again', editing: { enabled: true } });
+  expect(await waitMessage(page, 'configure-result', 'snapshot-edit-again')).toMatchObject({ ok: true });
+  await enterEditing(table);
+  await expect(cell).toHaveValue('pending without blur');
+  await cell.fill('after re-enabling');
+  const resumed = await draftSnapshot(page, 'csv');
+  expect(Buffer.from(resumed.bytes).toString()).toBe('name,value\nfirst,after re-enabling\n');
+  expect(resumed.revision).toBeGreaterThan(readonly.revision);
+});
+
+test('invalid numeric snapshots fail without committing or losing the pending cell', async ({ page }) => {
+  await startEditingEmbed(page, { excel: ['cells'] });
+  const book = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([['value'], [2]]), 'Main');
+  await openEmbeddedFile(page, 'number.xlsx', Buffer.from(XLSX.write(book, { type: 'buffer', bookType: 'xlsx' })));
+  const session = page.frameLocator('iframe').locator('table-editor');
+  await enterEditing(session);
+  const cell = session.getByRole('textbox', { name: 'A2', exact: true });
+  await cell.fill('NaN');
+  await sendMessage(page, { type: 'get-file', requestId: 'invalid-number', fileRequestId: 'edited-file' });
+  expect(await waitMessage(page, 'get-file-result', 'invalid-number')).toMatchObject({ ok: false, error: { code: 'snapshot-failed' } });
+  await expect(cell).toHaveValue('NaN');
+  await expect(cell).toBeFocused();
+  await expect(session.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled();
+  await cell.fill('3');
+  const snapshot = await draftSnapshot(page);
+  expect(XLSX.read(Buffer.from(snapshot.bytes), { type: 'buffer' }).Sheets.Main.A2.v).toBe(3);
+  await expect(cell).toBeFocused();
+  await expect(session.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled();
+});
+
+test('asynchronous snapshots reject concurrent mutations instead of returning stale revisions', async ({ page }) => {
+  await startEditingEmbed(page, { image: ['rotate'] });
+  await openEmbeddedFile(page, 'test.png', await readFile(new URL('./fixtures/test.png', import.meta.url)));
+  const session = page.frameLocator('iframe').locator('image-editor');
+  await enterEditing(session);
+  const rotate = session.getByRole('button', { name: 'Rotate right', exact: true });
+  await rotate.click();
+  await session.evaluate(() => {
+    const native = HTMLCanvasElement.prototype.toBlob;
+    HTMLCanvasElement.prototype.toBlob = function(callback, type, quality) {
+      HTMLCanvasElement.prototype.toBlob = native;
+      native.call(this, blob => {
+        (window as typeof window & { releaseSnapshot?: () => void }).releaseSnapshot = () => callback(blob);
+      }, type, quality);
+    };
+  });
+  await sendMessage(page, { type: 'get-file', requestId: 'slow-snapshot', fileRequestId: 'edited-file' });
+  await expect.poll(() => session.evaluate(() => !!(window as typeof window & { releaseSnapshot?: () => void }).releaseSnapshot)).toBe(true);
+  await sendMessage(page, { type: 'update-file', requestId: 'concurrent-update', fileRequestId: 'edited-file',
+    baseRevision: 0, data: new Uint8Array(), name: 'test.png' });
+  expect(await waitMessage(page, 'update-file-result', 'concurrent-update')).toMatchObject({ ok: false, error: { code: 'editing-busy' } });
+  await rotate.click();
+  await session.evaluate(() => (window as typeof window & { releaseSnapshot?: () => void }).releaseSnapshot!());
+  expect(await waitMessage(page, 'get-file-result', 'slow-snapshot')).toMatchObject({ ok: false, error: { code: 'revision-conflict' } });
+  expect((await draftSnapshot(page)).dirty).toBe(true);
+  await expect(session.getByRole('button', { name: 'Undo', exact: true })).toBeEnabled();
+});
+
+test('synchronization validates envelopes, rejects other file sessions and keeps read-only snapshots available', async ({ page }) => {
+  const envelope = { protocol: 'webexplorer', version: 1, requestId: 'parse', fileRequestId: 'file' };
+  for (const fileRequestId of ['', 5, null]) {
+    expect(() => parseEmbedGetFileRequest({ ...envelope, type: 'get-file', fileRequestId })).toThrow();
+  }
+  for (const baseRevision of [-1, 0.5, '0', NaN, Number.MAX_SAFE_INTEGER + 1]) {
+    expect(() => parseEmbedUpdateFileRequest({ ...envelope, type: 'update-file', baseRevision, data: new Uint8Array(), name: 'x.csv' })).toThrow();
+  }
+  await mountEmbed(page, new URLSearchParams({ embed: '1', parentOrigin }));
+  await waitMessage(page, 'ready');
+  await sendMessage(page, { type: 'get-file', requestId: 'empty', fileRequestId: 'missing' });
+  expect(await waitMessage(page, 'get-file-result', 'empty')).toMatchObject({ ok: false, error: { code: 'no-file' } });
+  await openEmbeddedFile(page, 'read.csv', Buffer.from('one,two\n1,2\n'));
+  await expect(page.frameLocator('iframe').locator('csv-viewer, excel-viewer')).toBeVisible({ timeout: 15000 });
+  const snapshot = await draftSnapshot(page);
+  expect(Buffer.from(snapshot.bytes).toString()).toBe('one,two\n1,2\n');
+  expect(snapshot).toMatchObject({ dirty: false, revision: 0 });
+  await sendMessage(page, { type: 'get-file', requestId: 'wrong-file', fileRequestId: 'other' });
+  expect(await waitMessage(page, 'get-file-result', 'wrong-file')).toMatchObject({ ok: false, error: { code: 'revision-conflict' } });
+  await sendMessage(page, { type: 'update-file', requestId: 'missing-revision', fileRequestId: 'edited-file', data: new Uint8Array(), name: 'read.csv' });
+  expect(await waitMessage(page, 'update-file-result', 'missing-revision')).toMatchObject({ ok: false, error: { code: 'invalid-request' } });
+  const frame = page.frames().find(frame => frame.url().startsWith(viewerOrigin))!;
+  await frame.evaluate(({ parentOrigin }) => {
+    for (const [source, origin] of [[window, parentOrigin], [window.parent, 'https://wrong.example']] as const) {
+      window.dispatchEvent(new MessageEvent('message', { source, origin, data: {
+        protocol: 'webexplorer', version: 1, type: 'update-file', requestId: 'spoofed-update',
+        fileRequestId: 'edited-file', baseRevision: 0, data: new TextEncoder().encode('spoof'), name: 'read.csv',
+      } }));
+    }
+  }, { parentOrigin });
+  expect((await draftSnapshot(page)).bytes).toEqual(snapshot.bytes);
+  expect(await page.evaluate(() => (window as EmbedWindow).embedMessages.filter(message => message.requestId === 'spoofed-update'))).toEqual([]);
+});
 
 test('embedded shared toolbar sticks to the iframe top with accessible compact actions', async ({ page }) => {
   await startEditingEmbed(page);
@@ -146,7 +322,7 @@ async function savedPayload(page: Page, count = 1) {
   return page.evaluate(async () => {
     const message = (window as EmbedWindow).embedMessages.filter(message => message.type === 'save-request').at(-1)!;
     const file = message.file!;
-    return { requestId: message.requestId!, fileRequestId: message.fileRequestId!, viewer: message.viewer,
+    return { requestId: message.requestId!, fileRequestId: message.fileRequestId!, viewer: message.viewer, revision: message.revision,
       isFile: file instanceof File, name: file.name, type: file.type, bytes: [...new Uint8Array(await file.arrayBuffer())] };
   });
 }
@@ -204,6 +380,11 @@ test('source saving waits for a matching host acknowledgment and retains failed 
   await session.getByRole('button', { name: 'Save As', exact: true }).click();
   const save = await savedPayload(page);
   expect(save).toMatchObject({ fileRequestId: 'edited-file', viewer: 'markdown', isFile: true, name: 'draft.md' });
+  await sendMessage(page, { type: 'get-file', requestId: 'saving-snapshot', fileRequestId: 'edited-file' });
+  expect(await waitMessage(page, 'get-file-result', 'saving-snapshot')).toMatchObject({ ok: false, error: { code: 'editing-busy' } });
+  await sendMessage(page, { type: 'update-file', requestId: 'saving-update', fileRequestId: 'edited-file',
+    baseRevision: save.revision, data: new Uint8Array(), name: 'draft.md' });
+  expect(await waitMessage(page, 'update-file-result', 'saving-update')).toMatchObject({ ok: false, error: { code: 'editing-busy' } });
   expect(Buffer.from(save.bytes).toString()).toBe('# Edited 文');
   await expect(session.getByRole('button', { name: 'Save As', exact: true })).toBeDisabled();
   await sendMessage(page, { type: 'configure', requestId: 'busy', styles: { text: '#123456' }, editing: { enabled: false } });
@@ -299,6 +480,7 @@ test('structured-only permissions prevent source mode while saving JSON, noteboo
     const modes = session.getByRole('combobox', { name: 'Editing mode', exact: true });
     await expect(modes.locator('option[value="source"]')).toHaveCount(0);
     await item.edit();
+    expect(Buffer.from((await draftSnapshot(page, `structured-${index}`)).bytes).toString()).toContain(item.expected);
     await session.getByRole('button', { name: 'Save As', exact: true }).click();
     const save = await savedPayload(page, index + 1);
     expect(Buffer.from(save.bytes).toString()).toContain(item.expected);
@@ -333,8 +515,11 @@ test('image permissions expose only allowed transforms and save edited pixels th
   await session.getByRole('spinbutton', { name: 'Width', exact: true }).fill('3');
   await session.getByRole('spinbutton', { name: 'Height', exact: true }).fill('4');
   await session.getByRole('button', { name: 'Apply resize', exact: true }).click();
+  const snapshot = await draftSnapshot(page);
+  expect(snapshot.dirty).toBe(true);
   await session.getByRole('button', { name: 'Save As', exact: true }).click();
   const save = await savedPayload(page);
+  expect(save.bytes).toEqual(snapshot.bytes);
   expect(save.type).toBe('image/png');
   expect(await page.evaluate(async bytes => {
     const bitmap = await createImageBitmap(new Blob([new Uint8Array(bytes)]));
@@ -367,8 +552,10 @@ test('CSV cells and WAV trim route complete edited files to the host', async ({ 
   await audio.getByRole('spinbutton', { name: 'Start frame', exact: true }).fill('1');
   await audio.getByRole('spinbutton', { name: 'End frame (exclusive)', exact: true }).fill('8');
   await audio.getByRole('button', { name: 'Apply trim', exact: true }).click();
+  const snapshot = await draftSnapshot(page, 'wav-file');
   await audio.getByRole('button', { name: 'Save As', exact: true }).click();
   const wav = await savedPayload(page, 2);
+  expect(wav.bytes).toEqual(snapshot.bytes);
   expect(Buffer.from(wav.bytes).subarray(0, 4).toString()).toBe('RIFF');
   expect(wav.bytes.length).toBeLessThan(original.length);
   await acknowledge(page, wav, false);
@@ -398,6 +585,11 @@ test('native PDF tools obey permissions and failed host commits retain annotatio
   await page.mouse.move(x, y); await page.mouse.down();
   await page.mouse.move(x + 40, y + 30, { steps: 5 }); await page.mouse.up();
   await expect(panel.getByRole('button', { name: 'Undo', exact: true })).toBeEnabled();
+  const pdfSnapshot = await draftSnapshot(page);
+  expect(pdfSnapshot.dirty).toBe(true);
+  expect(Buffer.from(pdfSnapshot.bytes).subarray(0, 4).toString()).toBe('%PDF');
+  expect(Buffer.from(pdfSnapshot.bytes)).not.toEqual(original);
+  await expect(panel.getByRole('button', { name: 'Undo', exact: true })).toBeEnabled();
   await toolbar.getByRole('button', { name: 'Exit', exact: true }).click();
   const warning = toolbar.getByRole('dialog');
   await warning.getByRole('button', { name: 'Commit', exact: true }).click();
@@ -423,6 +615,13 @@ test('native PDF tools obey permissions and failed host commits retain annotatio
   await annotation.evaluate(element => (element as HTMLButtonElement).click());
   await expect(toolbar.getByRole('button', { name: 'Fill Form', exact: true })).toHaveAttribute('aria-pressed', 'true');
   expect(await pdf.evaluate(async element => [...new Uint8Array(await (element as HTMLElement & { file: File }).file.arrayBuffer())])).toEqual([...original]);
+  const committedSnapshot = await draftSnapshot(page);
+  await sendMessage(page, { type: 'update-file', requestId: 'pdf-ai-reload', fileRequestId: 'edited-file',
+    baseRevision: committedSnapshot.revision, data: new Uint8Array(committedSnapshot.bytes),
+    name: 'ai.pdf', mimeType: 'application/pdf' });
+  expect(await waitMessage(page, 'update-file-result', 'pdf-ai-reload')).toMatchObject({ ok: true, dirty: false });
+  await expect(pdf.locator('pdf-pages canvas').first()).toBeVisible({ timeout: 15000 });
+  expect(await pdf.evaluate(async element => [...new Uint8Array(await (element as HTMLElement & { file: File }).file.arrayBuffer())])).toEqual(committedSnapshot.bytes);
   expect(downloads).toEqual([]);
 });
 
@@ -433,6 +632,7 @@ test('byte edits and WAT compilation use host acknowledgment without modifying o
   const table = page.frameLocator('iframe').locator('table-editor');
   await enterEditing(table);
   await table.getByRole('textbox', { name: 'Byte 0x00000000', exact: true }).fill('AB');
+  expect((await draftSnapshot(page)).bytes).toEqual([0xab, ...originalBytes.subarray(1)]);
   await table.getByRole('button', { name: 'Save As', exact: true }).click();
   const bytes = await savedPayload(page);
   expect(bytes.bytes).toEqual([0xab, ...originalBytes.subarray(1)]);
@@ -446,8 +646,11 @@ test('byte edits and WAT compilation use host acknowledgment without modifying o
   const editor = session.getByRole('textbox', { name: 'Source editor', exact: true });
   await editor.press('ControlOrMeta+a');
   await page.keyboard.insertText('(module (func (export "answer") (result i32) i32.const 7))');
+  const wasmSnapshot = await draftSnapshot(page, 'wasm-file');
+  expect(WebAssembly.validate(new Uint8Array(wasmSnapshot.bytes))).toBe(true);
   await session.getByRole('button', { name: 'Save As', exact: true }).click();
   const wasm = await savedPayload(page, 2);
+  expect(wasm.bytes).toEqual(wasmSnapshot.bytes);
   const binary = new Uint8Array(wasm.bytes);
   expect(WebAssembly.validate(binary)).toBe(true);
   expect(WebAssembly.Module.exports(new WebAssembly.Module(binary))).toEqual([{ name: 'answer', kind: 'function' }]);
@@ -514,9 +717,10 @@ test('links to the official specification and runs its file replacement example'
   await expect(page).toHaveURL(`${viewerOrigin}/embed.html`);
   await expect(page.getByRole('heading', { name: 'Iframe integration specification', exact: true })).toBeVisible();
   const example = await page.locator('#quick-start-code').innerText();
+  const synchronization = await page.locator('#sync-example-code').innerText();
 
   await page.goto(parentOrigin);
-  await page.setContent(example.replace('https://www.webexplorer.app/', `${viewerOrigin}/`));
+  await page.setContent(example.replace('https://www.webexplorer.app/', `${viewerOrigin}/`) + `<script>${synchronization}</script>`);
   const input = page.getByLabel('Choose a file');
   await expect(input).toBeEnabled();
   const frame = page.frameLocator('iframe');
@@ -553,6 +757,19 @@ test('links to the official specification and runs its file replacement example'
       read.onsuccess = async () => { db.close(); resolve(await (read.result[0] as File).text()); };
     };
   }))).toBe('{"replacement":"saved"}');
+  await expect(session.getByText('No unsaved changes', { exact: true })).toBeVisible();
+  expect(await page.evaluate(async () => {
+    const host = window as typeof window & {
+      editWithAI: (edit: (file: File) => Promise<File>) => Promise<{ ok: boolean }>;
+    };
+    let input = '';
+    const result = await host.editWithAI(async file => {
+      input = await file.text();
+      return new File(['{"replacement":"AI edited"}'], file.name, { type: file.type });
+    });
+    return { input, ok: result.ok };
+  })).toEqual({ input: '{"replacement":"saved"}', ok: true });
+  await expect(frame.locator('tree-viewer')).toContainText('AI edited', { timeout: 15000 });
 });
 
 test('opens transferred file data from the configured iframe parent', async ({ page }) => {

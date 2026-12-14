@@ -168,8 +168,38 @@ test('CSV accepts exactly the byte and cell limits without truncation', async ({
 test('CSV accepts exactly 100,000 cells and preserves all unseen rows', async ({ page }) => {
   const original = 'x,y\n'.repeat(50_000);
   const session = await openTable(page, 'cells.csv', original);
+  await leaveEditing(session);
+  const preview = session.locator('excel-viewer');
+  await expect(preview.locator('tbody tr')).toHaveCount(1000);
+  const rows = session.getByRole('combobox', { name: 'rows', exact: true });
+  await rows.selectOption('49');
+  await expect(preview.locator('tbody tr').last().locator('td')).toHaveText(['50000', 'x', 'y']);
+  await expect(preview.locator('tbody tr')).toHaveCount(1000);
+  await enterEditing(session);
   await changeCell(session, 'B1', 'z');
   expect((await download(page, session)).toString()).toBe('x,z\n' + original.slice(4));
+});
+
+test('spreadsheet preview pagination shows a partial last page and resets when switching sheets', async ({ page }) => {
+  const book = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet(
+    Array.from({ length: 1001 }, (_, index) => [`value-${index + 1}`]),
+  ), 'Large');
+  XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([['small sheet']]), 'Small');
+  const session = await openTable(page, 'pages.xlsx', Buffer.from(XLSX.write(book, { type: 'buffer', bookType: 'xlsx' })));
+  await leaveEditing(session);
+  const preview = session.locator('excel-viewer');
+  const rows = session.getByRole('combobox', { name: 'rows', exact: true });
+  await rows.selectOption('1');
+  await expect(preview.locator('tbody tr')).toHaveCount(1);
+  await expect(preview.locator('tbody td')).toHaveText(['1001', 'value-1001']);
+  await preview.getByRole('button', { name: 'Small', exact: true }).click();
+  await expect(rows).toHaveCount(0);
+  await expect(preview.locator('tbody td')).toHaveText(['1', 'small sheet']);
+  await preview.getByRole('button', { name: 'Large', exact: true }).click();
+  await expect(rows).toHaveValue('0');
+  await expect(preview.locator('tbody tr')).toHaveCount(1000);
+  await expect(preview.locator('tbody tr').first().locator('td')).toHaveText(['1', 'value-1']);
 });
 
 test('cell navigation refuses to discard dirty edits and reconnect retains history', async ({ page }) => {

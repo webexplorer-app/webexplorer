@@ -3,6 +3,7 @@ import { customElement, property, state } from 'lit/decorators.js';
 import { LocalizedLitElement } from './localized-element';
 import { toolbarButton, viewerToolbar } from './viewer-toolbar';
 import { EditingExitController } from './editing-exit';
+import { EditingDraftController } from './editing-draft';
 import { t } from '../common/Localization';
 import { confirmDiscardChanges, persistEditedFile, protectUnsavedChanges, type SaveFileHandler } from '../common/editing';
 import { hasEditingFeature, type EditingFeature } from '../common/editing-features';
@@ -49,6 +50,14 @@ export class ImageEditor extends LocalizedLitElement {
   private savedIndex = 0;
   private revision = 0;
   private removeProtection: (() => void) | null = null;
+  readonly draftSync = new EditingDraftController(this,
+    () => ({ file: this.file, key: this.history[this.index], dirty: this.dirty, busy: this.busy }),
+    async () => {
+      if (!this.file) throw new Error('No image file is available.');
+      if (!this.history[this.index].length) return this.file;
+      if (!this.canvas) throw new Error('The image canvas is unavailable.');
+      return exportRaster(this.canvas, this.file);
+    });
   private exit = new EditingExitController(this, {
     dirty: () => this.dirty,
     busy: () => this.busy,
@@ -240,6 +249,7 @@ export class ImageEditor extends LocalizedLitElement {
         this.savedIndex = this.index;
         this.dirty = false;
         this.notice = notice;
+        this.draftSync.saved(result);
       } else {
         this.dispatchEvent(new CustomEvent('source-preview', { detail: result, bubbles: true, composed: true }));
         this.editing = false;

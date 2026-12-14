@@ -3,6 +3,7 @@ import { customElement, property, state } from 'lit/decorators.js';
 import { LocalizedLitElement } from './localized-element';
 import { toolbarButton, viewerToolbar } from './viewer-toolbar';
 import { EditingExitController } from './editing-exit';
+import { EditingDraftController } from './editing-draft';
 import { t } from '../common/Localization';
 import { confirmDiscardChanges, persistEditedFile, protectUnsavedChanges, type SaveFileHandler } from '../common/editing';
 import { hasEditingFeature, type EditingFeature } from '../common/editing-features';
@@ -37,6 +38,13 @@ export class AudioEditor extends LocalizedLitElement {
   private baseline: File | null = null;
   private revision = 0;
   private removeProtection: (() => void) | null = null;
+  readonly draftSync = new EditingDraftController(this,
+    () => ({ file: this.file, key: this.history[this.index], dirty: this.dirty, busy: this.busy }),
+    async () => {
+      const file = this.history[this.index] ?? this.file;
+      if (!file) throw new Error('No audio file is available.');
+      return file;
+    });
   private exit = new EditingExitController(this, {
     dirty: () => this.dirty,
     busy: () => this.busy,
@@ -162,6 +170,7 @@ export class AudioEditor extends LocalizedLitElement {
       this.dirty = false;
       this.error = '';
       this.notice = notice;
+      this.draftSync.saved(file);
       return true;
     } catch (error) { if (revision === this.revision) this.error = error instanceof Error ? error.message : String(error); return false; }
     finally { if (revision === this.revision) this.busy = false; }

@@ -164,6 +164,10 @@ may become stale. No container insertion/deletion or key renaming is provided.
 
 ## Cell editing
 
+Spreadsheet previews render at most 1,000 rows at a time. For larger sheets,
+use the toolbar's row-range selector to reach every row without rendering the
+entire sheet into the DOM. Saving still includes the complete file.
+
 CSV, SQLite and `.xlsx` expose **Edit** for cell editing through the same toolbar, with
 Undo/Redo, confirmed Discard changes, Exit and Save As. Originals remain
 unchanged, and navigation/unload protection also covers a focused unfinished cell.
@@ -456,6 +460,36 @@ Editing-policy changes while dirty/busy, and file replacement during a pending
 save, fail with `editing-busy` instead of silently losing changes. Styles-only
 configuration still works. See [the integration specification](./public/embed.html)
 for message schemas and a runnable host-persistence example.
+
+### Host/AI draft synchronization
+
+`ready.capabilities.synchronization` advertises additive version-1 support for:
+
+- `file-changed`: lightweight revision/dirty notifications for the current
+  `fileRequestId` (no file bytes on each keystroke).
+- `get-file` / `get-file-result`: request the latest structured-cloned `File`,
+  including unsaved edits and pending cells, plus its `revision` and `dirty`.
+  This does not save, clear undo/dirty state, or blur the current input.
+- `update-file` / `update-file-result`: supply a complete replacement `File`
+  (or bytes and a filename), the original `fileRequestId`, and the snapshot's
+  `baseRevision`. Stale work is rejected with `revision-conflict`. Matching
+  updates replace the draft without a dialog, reset undo, and establish a clean
+  host-owned baseline while keeping the session ID and editing permissions.
+
+All editable viewers participate, including native PDF operations, WAT-to-WASM,
+image transforms, WAV trimming, table/byte cells, and structured source editors.
+Read-only files can also be snapshotted. Invalid raw text can be returned for AI
+repair; edits that cannot be encoded as their binary format fail explicitly with
+`snapshot-failed`. Unapplied panel properties/settings are not draft changes.
+Serialization and file updates are blocked while an editor is initializing/saving;
+edits during asynchronous export produce a conflict rather than stale bytes.
+Snapshots never implicitly acknowledge persistence.
+
+Use the snapshot revision unchanged when applying an AI result. On conflict,
+read the new draft and rerun/merge rather than forcing old results over newer edits.
+Native WebViews need an HTTP(S) host page wrapping the iframe and their own bridge
+to the chat UI; native-only/top-level or opaque-origin messaging is not added.
+See the [synchronization contract and host chat example](./public/embed.html#synchronization).
 
 ### Appearance
 
