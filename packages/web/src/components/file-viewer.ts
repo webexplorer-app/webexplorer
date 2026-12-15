@@ -109,6 +109,10 @@ export class FileViewer extends StyledLitElement {
 
   get currentFile() { return this.retainedFile ?? this.previewFile ?? this.file; }
   get readyForSnapshot() { return this.viewerLoaded; }
+  get hostEditEnabled() {
+    return !!this.editingConfiguration?.enabled && !!this.editingConfiguration.hostEdits
+      && this.editingFeatures.some(feature => feature !== 'extract');
+  }
 
   private supportsSourceEditing() {
     return ['flow', 'code', 'tree', 'markdown', 'naodoc', 'mermaid', 'graphviz', 'plantuml',

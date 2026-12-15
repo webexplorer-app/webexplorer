@@ -1,4 +1,7 @@
 choose-file = 选择文件
+editing-host-history = 宿主编辑
+editing-undo-host = 撤销宿主编辑
+editing-redo-host = 重做宿主编辑
 editing-edit = 编辑源文件
 editing-json-fields = 编辑 JSON 字段
 editing-json-field-number = 字段编号

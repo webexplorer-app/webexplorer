@@ -48,7 +48,8 @@ export class TableEditor extends LocalizedLitElement {
   private pending: { row: number; column: number; kind: CellKind; text: string } | null = null;
   private removeProtection: (() => void) | null = null;
   readonly draftSync = new EditingDraftController(this,
-    () => ({ file: this.file, key: this.pending ?? this.history[this.index], dirty: this.dirty, busy: this.busy }),
+    () => ({ file: this.file, key: this.pending ?? this.history[this.index], dirty: this.dirty, busy: this.busy,
+      error: this.error, initialized: this.started }),
     async () => {
       const file = this.history[this.index] ?? this.file;
       if (!file) throw new Error('No table file is available.');
@@ -60,7 +61,7 @@ export class TableEditor extends LocalizedLitElement {
         candidate.update(this.table, pending.row, pending.column, pending.kind, pending.text);
         return candidate.file();
       } finally { candidate.close(); }
-    });
+    }, { prepare: file => this.prepareHostEdit(file), save: () => this.save(true) });
   private exit = new EditingExitController(this, {
     dirty: () => this.dirty,
     busy: () => this.busy,
@@ -153,6 +154,33 @@ export class TableEditor extends LocalizedLitElement {
     return hasEditingFeature(this.editingFeatures, ['hex', 'binary'].includes(this.format) ? 'bytes' : 'cells');
   }
 
+  private async prepareHostEdit(file: File) {
+    if (file.size > MAX_EDIT_BYTES) throw new Error('Cell editing is limited to 5 MB.');
+    const pendingFile = this.pending ? await this.draftSync.snapshot() : null;
+    if (pendingFile && pendingFile.size > MAX_EDIT_BYTES) throw new Error('The pending cell exceeds the 5 MB editing limit.');
+    const candidate = await this.openDocument(file);
+    let applied = false;
+    try {
+      const table = candidate.tables.includes(this.table) ? this.table : candidate.tables[0] ?? '';
+      const grid = table ? candidate.grid(table, 0) : null;
+      return { apply: () => {
+        this.document?.close();
+        this.document = candidate;
+        this.table = table;
+        this.grid = grid;
+        this.startRow = 0;
+        if (this.savedIndex > this.index) this.savedIndex = -1;
+        this.history = [...this.history.slice(0, this.index + 1), ...(pendingFile ? [pendingFile] : []), file];
+        this.index = this.history.length - 1;
+        while (this.history.length > 20) { this.history.shift(); this.index--; this.savedIndex--; }
+        this.pending = null;
+        this.editing = this.started = this.dirty = true;
+        this.error = this.notice = '';
+        applied = true;
+      }, dispose: () => { if (!applied) candidate.close(); } };
+    } catch (error) { candidate.close(); throw error; }
+  }
+
   private async updateCell(row: number, column: number, kind: CellKind, text: string) {
     const current = this.grid?.rows[row - (this.grid.rowOffset ?? 0)]?.[column];
     if (this.busy || !this.canEdit() || !current?.editable) return false;
@@ -242,11 +270,12 @@ export class TableEditor extends LocalizedLitElement {
     return true;
   };
 
-  private save = async () => {
-    if (this.busy || !this.canEdit() || !this.dirty || !this.started) return false;
+  private save = async (force = false) => {
+    if (force && !this.started) await this.edit();
+    if (this.busy || !this.canEdit() || (!this.dirty && !force) || !this.started) return false;
     if (this.pending && !await this.updateCell(this.pending.row, this.pending.column, this.pending.kind, this.pending.text)) return false;
     if (!this.isConnected) return false;
-    if (!this.dirty) return true;
+    if (!this.dirty && !force) return true;
     const revision = this.revision;
     const file = this.history[this.index];
     const index = this.index;
@@ -338,7 +367,7 @@ export class TableEditor extends LocalizedLitElement {
           ${toolbarButton(t('editing-discard', 'Discard changes'), () => this.discard(), { disabled: this.busy || !this.dirty })}
         ` : nothing,
         actions: !this.editing ? toolbarButton(t('toolbar-edit', 'Edit'), this.edit, { disabled: this.busy }) : html`
-          ${this.started ? toolbarButton(t('editing-save-as', 'Save As'), this.save, { disabled: this.busy || !this.dirty, preserveFocus: true }) : nothing}
+          ${this.started ? toolbarButton(t('editing-save-as', 'Save As'), () => this.save(), { disabled: this.busy || !this.dirty, preserveFocus: true }) : nothing}
           ${toolbarButton(t('editing-exit', 'Exit'), this.exit.request, { disabled: this.busy, preserveFocus: true })}
         `,
         info: this.started ? html`<span>${this.dirty ? t('editing-unsaved', 'Unsaved changes') : t('editing-unchanged', 'No unsaved changes')}</span>` : nothing,

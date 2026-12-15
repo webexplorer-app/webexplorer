@@ -12,7 +12,7 @@ export const MAX_EMBED_FILE_SIZE = 200 * 1024 * 1024;
 export const EMBED_SAVE_TIMEOUT_MS = 60000;
 
 export type EmbedErrorCode = 'invalid-request' | 'invalid-file' | 'file-too-large' | 'editing-busy'
-  | 'no-file' | 'revision-conflict' | 'snapshot-failed';
+  | 'no-file' | 'revision-conflict' | 'snapshot-failed' | 'editing-unsupported' | 'apply-failed' | 'save-failed' | 'duplicate-request';
 
 export class EmbedRequestError extends Error {
   constructor(public readonly code: EmbedErrorCode, message: string) {
@@ -105,13 +105,28 @@ export function parseEmbedGetFileRequest(value: unknown) {
   return { requestId: value.requestId, fileRequestId: validateFileRequestId(value.fileRequestId) };
 }
 
-export function parseEmbedUpdateFileRequest(value: unknown) {
-  validateEnvelope(value, 'update-file');
+export function parseEmbedUpdateFileRequest(value: unknown, type: 'update-file' | 'apply-edit' = 'update-file') {
+  validateEnvelope(value, type);
   const fileRequestId = validateFileRequestId(value.fileRequestId);
   if (!Number.isSafeInteger(value.baseRevision) || Number(value.baseRevision) < 0) {
     throw new EmbedRequestError('invalid-request', 'baseRevision must be a nonnegative safe integer');
   }
   return { requestId: value.requestId, fileRequestId, baseRevision: Number(value.baseRevision), file: parseFilePayload(value) };
+}
+
+export function parseEmbedDraftRequest(value: unknown, type: 'get-draft-state' | 'save-file') {
+  validateEnvelope(value, type);
+  const fileRequestId = validateFileRequestId(value.fileRequestId);
+  if (type === 'save-file' && (!Number.isSafeInteger(value.baseRevision) || Number(value.baseRevision) < 0)) {
+    throw new EmbedRequestError('invalid-request', 'baseRevision must be a nonnegative safe integer');
+  }
+  return { requestId: value.requestId, fileRequestId, baseRevision: value.baseRevision,
+    sessionId: type === 'save-file' ? validateFileRequestId(value.sessionId) : undefined };
+}
+
+export function parseEmbedApplyRequest(value: unknown) {
+  const request = parseEmbedUpdateFileRequest(value, 'apply-edit');
+  return { ...request, sessionId: validateFileRequestId(isRecord(value) ? value.sessionId : undefined) };
 }
 
 function validateFileRequestId(value: unknown): string {
@@ -145,10 +160,12 @@ export function parseEmbedConfigureRequest(value: unknown): { requestId: string;
 
 function parseEditing(value: unknown): EmbedEditingConfiguration {
   if (!isRecord(value) || Array.isArray(value) || typeof value.enabled !== 'boolean'
-    || Object.keys(value).some(key => key !== 'enabled' && key !== 'viewers')) {
-    throw new EmbedRequestError('invalid-request', 'editing must contain enabled (boolean) and optionally viewers');
+    || (value.hostEdits !== undefined && typeof value.hostEdits !== 'boolean')
+    || Object.keys(value).some(key => !['enabled', 'viewers', 'hostEdits'].includes(key))) {
+    throw new EmbedRequestError('invalid-request', 'editing must contain enabled (boolean) and optionally viewers and hostEdits (boolean)');
   }
-  if (value.viewers === undefined) return { enabled: value.enabled };
+  const hostEdits = value.hostEdits === undefined ? {} : { hostEdits: value.hostEdits };
+  if (value.viewers === undefined) return { enabled: value.enabled, ...hostEdits };
   if (!isRecord(value.viewers) || Array.isArray(value.viewers)) throw new EmbedRequestError('invalid-request', 'editing.viewers must be an object');
   const viewers: EmbedEditingConfiguration['viewers'] = {};
   for (const [viewer, features] of Object.entries(value.viewers)) {
@@ -165,7 +182,7 @@ function parseEditing(value: unknown): EmbedEditingConfiguration {
     }
     viewers[viewer] = validated;
   }
-  return { enabled: value.enabled, viewers };
+  return { enabled: value.enabled, ...hostEdits, viewers };
 }
 
 export function parseEmbedSaveResult(value: unknown): { requestId: string; fileRequestId: string; ok: boolean; message?: string } {

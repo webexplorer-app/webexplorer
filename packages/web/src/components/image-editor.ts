@@ -45,19 +45,22 @@ export class ImageEditor extends LocalizedLitElement {
   private panelFocus: HTMLElement | null = null;
   private bitmap: ImageBitmap | null = null;
   private history: ImageOperation[][] = [[]];
+  private bases = new WeakMap<ImageOperation[], File>();
+  private bitmapFile: File | null = null;
   private baseline: ImageOperation[] = [];
   private index = 0;
   private savedIndex = 0;
   private revision = 0;
   private removeProtection: (() => void) | null = null;
   readonly draftSync = new EditingDraftController(this,
-    () => ({ file: this.file, key: this.history[this.index], dirty: this.dirty, busy: this.busy }),
+    () => ({ file: this.file, key: this.history[this.index], dirty: this.dirty, busy: this.busy,
+      error: this.error, initialized: this.started }),
     async () => {
       if (!this.file) throw new Error('No image file is available.');
-      if (!this.history[this.index].length) return this.file;
+      if (!this.history[this.index].length) return this.bases.get(this.history[this.index]) ?? this.file;
       if (!this.canvas) throw new Error('The image canvas is unavailable.');
       return exportRaster(this.canvas, this.file);
-    });
+    }, { prepare: file => this.prepareHostEdit(file), save: () => this.saveFromHost() });
   private exit = new EditingExitController(this, {
     dirty: () => this.dirty,
     busy: () => this.busy,
@@ -91,6 +94,8 @@ export class ImageEditor extends LocalizedLitElement {
     this.revision++;
     this.release();
     this.history = [[]];
+    this.bases = new WeakMap();
+    this.bitmapFile = null;
     this.baseline = [];
     this.index = this.savedIndex = 0;
     this.editing = this.started = this.busy = this.dirty = false;
@@ -132,25 +137,29 @@ export class ImageEditor extends LocalizedLitElement {
     this.cropX = this.cropY = '0';
   }
 
-  private async load() {
-    const file = this.file;
-    if (!file) return;
+  private async load(index = this.index) {
+    const original = this.file;
+    const file = this.bases.get(this.history[index]) ?? original;
+    if (!file) return false;
     const revision = ++this.revision;
     this.busy = true;
     this.error = '';
     let bitmap: ImageBitmap | null = null;
     try {
       bitmap = await openRasterImage(file);
-      if (revision !== this.revision || this.file !== file || !this.isConnected) return;
-      const canvas = renderRaster(bitmap, this.history[this.index]);
+      if (revision !== this.revision || this.file !== original || !this.isConnected) return false;
+      const canvas = renderRaster(bitmap, this.history[index]);
       this.release();
       this.bitmap = bitmap;
+      this.bitmapFile = file;
       bitmap = null;
       this.canvas = canvas;
       this.started = true;
       this.fields();
+      return true;
     } catch (error) {
       if (revision === this.revision) this.error = error instanceof Error ? error.message : String(error);
+      return false;
     } finally {
       bitmap?.close();
       if (revision === this.revision) this.busy = false;
@@ -169,6 +178,8 @@ export class ImageEditor extends LocalizedLitElement {
       && operation.width === this.canvas.width && operation.height === this.canvas.height) return;
     try {
       const operations = [...this.history[this.index], operation];
+      const base = this.bases.get(this.history[this.index]);
+      if (base) this.bases.set(operations, base);
       const canvas = renderRaster(this.bitmap, operations);
       if (this.savedIndex > this.index) this.savedIndex = -1;
       this.history = [...this.history.slice(0, this.index + 1), operations];
@@ -200,13 +211,18 @@ export class ImageEditor extends LocalizedLitElement {
     catch (error) { this.error = error instanceof Error ? error.message : String(error); }
   };
 
-  private moveHistory(offset: number) {
+  private async moveHistory(offset: number) {
     const index = this.index + offset;
     if (this.busy || !this.bitmap || index < 0 || index >= this.history.length) return;
     try {
-      const canvas = renderRaster(this.bitmap, this.history[index]);
-      if (this.canvas) this.canvas.width = this.canvas.height = 0;
-      this.canvas = canvas;
+      const file = this.bases.get(this.history[index]) ?? this.file;
+      if (file !== this.bitmapFile) {
+        if (!await this.load(index)) return;
+      } else {
+        const canvas = renderRaster(this.bitmap, this.history[index]);
+        if (this.canvas) this.canvas.width = this.canvas.height = 0;
+        this.canvas = canvas;
+      }
       this.index = index;
       this.dirty = this.index !== this.savedIndex;
       this.error = this.notice = '';
@@ -214,13 +230,16 @@ export class ImageEditor extends LocalizedLitElement {
     } catch (error) { this.error = error instanceof Error ? error.message : String(error); }
   }
 
-  private discard = (confirmed = false) => {
+  private discard = async (confirmed = false) => {
     if (this.busy || !this.bitmap || (!confirmed && (!this.dirty || !confirmDiscardChanges()))) return false;
     try {
-      const canvas = renderRaster(this.bitmap, this.baseline);
-      if (this.canvas) this.canvas.width = this.canvas.height = 0;
-      this.canvas = canvas;
-      this.history = [this.baseline.slice()];
+      const previousHistory = this.history;
+      this.history = [this.baseline];
+      if ((this.bases.get(this.baseline) ?? this.file) === this.bitmapFile) {
+        const canvas = renderRaster(this.bitmap, this.baseline);
+        if (this.canvas) this.canvas.width = this.canvas.height = 0;
+        this.canvas = canvas;
+      } else if (!await this.load(0)) { this.history = previousHistory; return false; }
       this.index = this.savedIndex = 0;
       this.dirty = false;
       this.error = this.notice = '';
@@ -229,8 +248,39 @@ export class ImageEditor extends LocalizedLitElement {
     } catch (error) { this.error = error instanceof Error ? error.message : String(error); return false; }
   };
 
-  private async publish(download: boolean) {
-    if (this.busy || !this.file || (download && !this.dirty)) return false;
+  private async prepareHostEdit(file: File) {
+    const bitmap = await openRasterImage(file);
+    let applied = false;
+    let canvas: HTMLCanvasElement;
+    try { canvas = renderRaster(bitmap, []); }
+    catch (error) { bitmap.close(); throw error; }
+    return { apply: () => {
+      const operations: ImageOperation[] = [];
+      this.bases.set(operations, file);
+      if (this.savedIndex > this.index) this.savedIndex = -1;
+      this.history = [...this.history.slice(0, this.index + 1), operations];
+      this.index++;
+      if (this.history.length > 20) { this.history.shift(); this.index--; this.savedIndex--; }
+      this.release();
+      this.bitmap = bitmap;
+      this.bitmapFile = file;
+      this.canvas = canvas;
+      this.editing = this.started = this.dirty = true;
+      this.error = this.notice = '';
+      this.fields();
+      applied = true;
+    }, dispose: () => {
+      if (!applied) { bitmap.close(); canvas.width = canvas.height = 0; }
+    } };
+  }
+
+  private async saveFromHost() {
+    if (!this.started) await this.edit();
+    return this.publish(true, true);
+  }
+
+  private async publish(download: boolean, force = false) {
+    if (this.busy || !this.file || (download && !this.dirty && !force)) return false;
     const needsCanvas = download || this.history[this.index].length > 0;
     if (needsCanvas && !this.canvas) {
       this.error = t('editing-image-canvas', 'The image canvas is unavailable.');
@@ -240,12 +290,14 @@ export class ImageEditor extends LocalizedLitElement {
     const revision = this.revision;
     this.busy = true;
     try {
-      const result = this.canvas && needsCanvas ? await exportRaster(this.canvas, file) : file;
+      const result = this.canvas && needsCanvas ? await exportRaster(this.canvas, file) : this.bases.get(this.history[this.index]) ?? file;
       if (revision !== this.revision || this.file !== file || !this.isConnected) return false;
       if (download) {
         const notice = await persistEditedFile(result, this.renderRoot, this.saveFile);
         if (revision !== this.revision || this.file !== file || !this.isConnected) return false;
         this.baseline = this.history[this.index].slice();
+        const base = this.bases.get(this.history[this.index]);
+        if (base) this.bases.set(this.baseline, base);
         this.savedIndex = this.index;
         this.dirty = false;
         this.notice = notice;

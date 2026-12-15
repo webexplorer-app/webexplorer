@@ -1,4 +1,7 @@
 choose-file = Choose File
+editing-host-history = Host edits
+editing-undo-host = Undo host edit
+editing-redo-host = Redo host edit
 editing-edit = Edit source
 editing-json-fields = Edit JSON fields
 editing-json-field-number = Field number

@@ -39,6 +39,7 @@ export type EditableViewer = keyof typeof EDITING_FEATURES_BY_VIEWER;
 export type EditingFeature = typeof EDITING_FEATURES_BY_VIEWER[EditableViewer][number];
 export interface EmbedEditingConfiguration {
   enabled: boolean;
+  hostEdits?: boolean;
   viewers?: Partial<Record<EditableViewer, EditingFeature[]>>;
 }
 export const JSON_EDITING_FORMATS = new Set(['naodoc', 'vega', 'geojson', 'excalidraw', 'notebook', 'clipboard']);

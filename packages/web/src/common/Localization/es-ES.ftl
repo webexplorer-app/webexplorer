@@ -1,4 +1,7 @@
 choose-file = Seleccionar archivo
+editing-host-history = Ediciones del anfitrión
+editing-undo-host = Deshacer edición del anfitrión
+editing-redo-host = Rehacer edición del anfitrión
 editing-edit = Editar fuente
 editing-json-fields = Editar campos JSON
 editing-json-field-number = Número de campo

@@ -55,15 +55,19 @@ export class SourceEditor extends LocalizedLitElement {
   private separator = '\n';
   private revision = 0;
   private modeRevision = 0;
+  private diagnosticsCache: { source: string; format: string; name: string;
+    result: { status: 'ready' | 'error'; message?: string } } | null = null;
   private removeProtection: (() => void) | null = null;
   readonly draftSync = new EditingDraftController(this,
-    () => ({ file: this.file, key: this.started ? this.draft : this.file, dirty: this.dirty, busy: this.loading }),
+    () => ({ file: this.file, key: this.started ? this.draft : this.file, dirty: this.dirty, busy: this.loading,
+      error: this.error, initialized: this.started,
+      render: this.draftDiagnostics() }),
     async () => {
       if (!this.file) throw new Error('No source file is available.');
       if (!this.started) return this.file;
       if (this.format === 'wasm') return (await import('../common/wasm-editing')).compileWasm(this.draft, this.file);
       return this.draftFile();
-    });
+    }, { prepare: file => this.prepareHostEdit(file), save: () => this.save(true) });
   private exit = new EditingExitController(this, {
     dirty: () => this.dirty,
     busy: () => this.loading,
@@ -293,6 +297,40 @@ export class SourceEditor extends LocalizedLitElement {
     return new File([this.draft], this.file.name, { type: this.file.type });
   }
 
+  private draftDiagnostics(): { status: 'ready' | 'error' | 'not-reported'; message?: string } {
+    const name = this.file?.name ?? '';
+    if (!this.started || !(this.format === 'flow' || this.format === 'drawio' || JSON_FORMATS.has(this.format)
+      || /\.(json|tmj|gltf|xml|svg|tmx)$/i.test(name))) return { status: 'not-reported' };
+    const cached = this.diagnosticsCache;
+    if (cached?.source === this.draft && cached.format === this.format && cached.name === name) return cached.result;
+    let result: { status: 'ready' | 'error'; message?: string };
+    try { this.validate(); result = { status: 'ready' }; }
+    catch (error) { result = { status: 'error', message: error instanceof Error ? error.message : String(error) }; }
+    this.diagnosticsCache = { source: this.draft, format: this.format, name, result };
+    return result;
+  }
+
+  private async prepareHostEdit(file: File) {
+    if (file.size > MAX_EDIT_BYTES) throw new Error('Source editing is limited to 5 MB.');
+    const source = this.format === 'wasm'
+      ? await (await import('../common/wasm-editing')).wasmSource(file)
+      : new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(await file.arrayBuffer());
+    const endings = source.match(/\r\n|\r|\n/g) ?? [];
+    if (endings.some(ending => ending !== (this.started ? this.separator : endings[0]))) {
+      throw new Error('Host edits must preserve the document line endings.');
+    }
+    await this.enterEditing();
+    if (!this.editor || !this.started) throw new Error(this.error || 'The source editor is not ready.');
+    if (endings.some(ending => ending !== this.separator)) throw new Error('Host edits must preserve the document line endings.');
+    return { apply: () => {
+      if (!this.editor) throw new Error('The source editor is not ready.');
+      this.editor.dispatch({
+        changes: { from: 0, to: this.editor.state.doc.length, insert: source },
+        annotations: isolateHistory.of('full'),
+      });
+    } };
+  }
+
   private reportError(error: unknown) {
     console.error('Source editing failed:', error);
     this.error = error instanceof Error ? error.message : String(error);
@@ -325,8 +363,9 @@ export class SourceEditor extends LocalizedLitElement {
     } catch (error) { this.reportError(error); return false; }
   }
 
-  private async save() {
-    if (!this.started || this.loading || !this.dirty || !this.canEditMode(this.structuredMode)) return false;
+  private async save(force = false) {
+    if (force && !this.started) await this.enterEditing();
+    if (!this.started || this.loading || (!this.dirty && !force) || !this.canEditMode(this.structuredMode)) return false;
     if (this.format === 'wasm') {
       return this.publishWasm(true);
     }

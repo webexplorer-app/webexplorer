@@ -1,4 +1,7 @@
 choose-file = 파일 선택
+editing-host-history = 호스트 편집
+editing-undo-host = 호스트 편집 실행 취소
+editing-redo-host = 호스트 편집 다시 실행
 editing-edit = 소스 편집
 editing-json-fields = JSON 필드 편집
 editing-json-field-number = 필드 번호

@@ -39,12 +39,13 @@ export class AudioEditor extends LocalizedLitElement {
   private revision = 0;
   private removeProtection: (() => void) | null = null;
   readonly draftSync = new EditingDraftController(this,
-    () => ({ file: this.file, key: this.history[this.index], dirty: this.dirty, busy: this.busy }),
+    () => ({ file: this.file, key: this.history[this.index], dirty: this.dirty, busy: this.busy,
+      error: this.error, initialized: this.started }),
     async () => {
       const file = this.history[this.index] ?? this.file;
       if (!file) throw new Error('No audio file is available.');
       return file;
-    });
+    }, { prepare: file => this.prepareHostEdit(file), save: () => this.save(true) });
   private exit = new EditingExitController(this, {
     dirty: () => this.dirty,
     busy: () => this.busy,
@@ -128,6 +129,21 @@ export class AudioEditor extends LocalizedLitElement {
     } catch (error) { this.error = error instanceof Error ? error.message : String(error); }
   };
 
+  private async prepareHostEdit(file: File) {
+    const document = await openWav(file);
+    return { apply: () => {
+      if (this.savedIndex > this.index) this.savedIndex = -1;
+      this.history = [...this.history.slice(0, this.index + 1), file];
+      this.index++;
+      this.document = document;
+      if (this.history.length > 20) { this.history.shift(); this.index--; this.savedIndex--; }
+      this.start = '0';
+      this.end = String(document.frames);
+      this.editing = this.started = this.dirty = true;
+      this.error = this.notice = '';
+    } };
+  }
+
   private async moveHistory(offset: number) {
     const index = this.index + offset;
     if (this.busy || !hasEditingFeature(this.editingFeatures, 'trim') || index < 0 || index >= this.history.length) return;
@@ -156,8 +172,9 @@ export class AudioEditor extends LocalizedLitElement {
     return true;
   };
 
-  private save = async () => {
-    if (this.busy || !hasEditingFeature(this.editingFeatures, 'trim') || !this.dirty || !this.document) return false;
+  private save = async (force = false) => {
+    if (force && !this.started) await this.edit();
+    if (this.busy || !hasEditingFeature(this.editingFeatures, 'trim') || (!this.dirty && !force) || !this.document) return false;
     const revision = this.revision;
     const file = this.history[this.index];
     const index = this.index;
@@ -193,7 +210,7 @@ export class AudioEditor extends LocalizedLitElement {
           ${toolbarButton(t('editing-discard', 'Discard changes'), () => this.discard(), { disabled: this.busy || !this.document || !this.dirty })}
         ` : nothing,
         actions: !this.editing ? toolbarButton(t('toolbar-edit', 'Edit'), this.edit, { disabled: this.busy }) : html`
-          ${this.started ? toolbarButton(t('editing-save-as', 'Save As'), this.save, { disabled: this.busy || !this.document || !this.dirty }) : nothing}
+          ${this.started ? toolbarButton(t('editing-save-as', 'Save As'), () => this.save(), { disabled: this.busy || !this.document || !this.dirty }) : nothing}
           ${toolbarButton(t('editing-exit', 'Exit'), this.exit.request, { disabled: this.busy })}
         `,
         info: this.started ? html`${this.dirty ? t('editing-unsaved', 'Unsaved changes') : t('editing-unchanged', 'No unsaved changes')}` : nothing,

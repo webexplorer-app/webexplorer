@@ -1,4 +1,4 @@
-import { html, css, nothing } from 'lit';
+import { html, css, nothing, render as renderTemplate } from 'lit';
 import { live } from 'lit/directives/live.js';
 import { StyledLitElement } from '../styled-element';
 import { controlStyles, panelStyles, toolbarStyles } from '../component-styles';
@@ -14,9 +14,10 @@ import {
   type PdfApplicatinPluginConfiguration,
 } from '@unionpdf/webcomponents';
 import { hasEditingFeature, type EditingFeature } from '../../common/editing-features';
-import { persistEditedFile, protectUnsavedChanges, type SaveFileHandler } from '../../common/editing';
+import { confirmDiscardChanges, persistEditedFile, protectUnsavedChanges, type SaveFileHandler } from '../../common/editing';
 import { t } from '../../common/Localization';
 import { EditingDraftController } from '../editing-draft';
+import { toolbarButton, toolbarButtonGroup } from '../viewer-toolbar';
 
 const PDF_EDITING_FEATURES: Record<PdfEditorTool, EditingFeature> = {
   [PdfEditorTool.Annotation]: 'annotation',
@@ -221,14 +222,36 @@ export class PdfViewer extends StyledLitElement {
   private context: PdfApplicationContext | null = null;
   private removeProtection: (() => void) | null = null;
   private revision = 0;
+  private documentFile: File | null = null;
+  private savedDocumentFile: File | null = null;
+  private changingDocument = false;
+  private hostHistory: Array<{ file: File; operations: ReturnType<PdfApplicationContext['editor']['queryByPageIndex']> }> = [];
+  @state() private hostIndex = 0;
+  private hostBaseline = 0;
+  private nativeHistoryKey = '';
+  private nativeOperations: ReturnType<PdfApplicationContext['editor']['queryByPageIndex']> = [];
+  private operations() {
+    const operations = this.context?.doc?.pages.flatMap(page => this.context!.editor.queryByPageIndex(page.index)) ?? [];
+    const ids = new Set(operations.map(operation => operation.id));
+    const retained = this.nativeOperations.filter(operation => ids.has(operation.id));
+    const known = new Set(retained.map(operation => operation.id));
+    this.nativeOperations = [...retained, ...operations.filter(operation => !known.has(operation.id))];
+    return this.nativeOperations;
+  }
+  private operationKey(operations: ReturnType<PdfApplicationContext['editor']['queryByPageIndex']>) {
+    return JSON.stringify(operations.map(operation => ({ ...operation, page: operation.page.index })));
+  }
+  private get draftDirty() { return this.hostIndex !== this.hostBaseline || this.context?.editor.queryStatus() === 1; }
   readonly draftSync = new EditingDraftController(this,
     () => ({
       file: this.file,
-      key: JSON.stringify([this.pdfFile?.id, this.context?.doc?.pages.map(page => this.context!.editor.queryByPageIndex(page.index))]),
-      dirty: this.context?.editor.queryStatus() === 1,
+      key: JSON.stringify([this.pdfFile?.id, this.hostIndex, this.operations()]),
+      dirty: this.draftDirty,
       busy: this.loading || this.saving || !this.context?.doc || !!this.context.editor.isCommitting,
+      error: this.saveError || this.error, initialized: !!this.context?.doc,
+      render: { status: this.error ? 'error' : this.context?.doc ? 'ready' : 'initializing', message: this.error || undefined },
     }),
-    () => this.exportDraft());
+    () => this.exportDraft(), { prepare: file => this.prepareHostEdit(file), save: () => this.saveWithHost('commit') });
 
   @state()
   private engine: WebWorkerEngine | null = null;
@@ -255,7 +278,7 @@ export class PdfViewer extends StyledLitElement {
     this.addEventListener('click', this.handleEditingClick, true);
     this.addEventListener('keydown', this.handleSaveShortcut, true);
     this.removeProtection = protectUnsavedChanges(
-      () => !!this.saveFile && this.context?.editor.queryStatus() === 1, () => this.saving,
+      () => !!this.saveFile && this.draftDirty, () => this.saving,
     );
   }
 
@@ -324,6 +347,13 @@ export class PdfViewer extends StyledLitElement {
     const ctx = this.context;
     if (!ctx) return;
     this.draftSync.refresh();
+    if (!this.changingDocument && this.hostHistory.length && this.hostIndex < this.hostHistory.length - 1
+      && !ctx.editor.canRedo && this.operationKey(this.operations()) !== this.operationKey(this.hostHistory[this.hostIndex].operations)) {
+      this.hostHistory = this.hostHistory.slice(0, this.hostIndex + 1);
+      if (this.hostBaseline > this.hostIndex) this.hostBaseline = -1;
+    }
+    const historyKey = JSON.stringify([ctx.doc?.id, ctx.editor.canUndo, ctx.editor.canRedo]);
+    if (historyKey !== this.nativeHistoryKey) { this.nativeHistoryKey = historyKey; this.requestUpdate(); }
     if (ctx.mode === PdfApplicationMode.Edit && !hasEditingFeature(this.editingFeatures, PDF_EDITING_FEATURES[ctx.editor.tool])) {
       const tool = [PdfEditorTool.Annotation, PdfEditorTool.FillForm, PdfEditorTool.Extract, PdfEditorTool.Stamp]
         .find(tool => hasEditingFeature(this.editingFeatures, PDF_EDITING_FEATURES[tool]));
@@ -331,6 +361,7 @@ export class PdfViewer extends StyledLitElement {
       else ctx.editor.setTool(tool);
     }
     const toolbar = this.renderRoot.querySelector('pdf-toolbar');
+    if (toolbar) this.renderHostHistory(toolbar);
     for (const button of toolbar?.shadowRoot?.querySelectorAll<HTMLButtonElement>('button[data-editor-tool]') ?? []) {
       const feature = PDF_EDITING_FEATURES[Number(button.dataset.editorTool) as PdfEditorTool];
       button.hidden = !feature || !hasEditingFeature(this.editingFeatures, feature);
@@ -340,6 +371,30 @@ export class PdfViewer extends StyledLitElement {
       `button[data-plugin-key="${PdfApplicatinPluginKey.Editor}"], button[data-plugin-key="${PdfApplicatinPluginKey.Downloader}"]`,
     ) ?? []) button.disabled = this.saving;
   };
+
+  private renderHostHistory(toolbar: Element) {
+    const root = toolbar.shadowRoot;
+    let container = root?.querySelector<HTMLElement>('[data-host-history]');
+    if (!this.hostHistory.length) { container?.remove(); return; }
+    if (!container) {
+      const actions = root?.querySelector('.pdf__toolbar__side--right .pdf__toolbar__menu__items');
+      if (!actions) return;
+      container = document.createElement('div');
+      container.dataset.hostHistory = '';
+      container.className = 'pdf__toolbar__item__group';
+      actions.append(container);
+    }
+    renderTemplate(toolbarButtonGroup(t('editing-host-history', 'Host edits'), html`
+      ${toolbarButton(t('editing-undo-host', 'Undo host edit'), () => this.moveHostHistory(-1),
+        { disabled: this.saving || this.hostIndex === 0 || !!this.context?.editor.canUndo })}
+      ${toolbarButton(t('editing-redo-host', 'Redo host edit'), () => this.moveHostHistory(1),
+        { disabled: this.saving || this.hostIndex >= this.hostHistory.length - 1 || !!this.context?.editor.canRedo })}
+      ${toolbarButton(t('editing-save-as', 'Save As'), () => this.saveWithHost('commit'),
+        { disabled: this.saving || !this.draftDirty })}
+      ${toolbarButton(t('editing-discard', 'Discard changes'), () => this.discardHostEdits(),
+        { disabled: this.saving || !this.draftDirty })}
+    `), container);
+  }
 
   private handleEditingClick = (event: Event) => {
     const button = event.composedPath().find(element => element instanceof HTMLButtonElement);
@@ -362,13 +417,120 @@ export class PdfViewer extends StyledLitElement {
   };
 
   private handleSaveShortcut = (event: KeyboardEvent) => {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z' && this.hostHistory.length) {
+      if (event.composedPath().some(element => element instanceof HTMLElement
+        && (element.isContentEditable || element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement))) return;
+      const redo = event.shiftKey;
+      if ((!redo && !this.context?.editor.canUndo && this.hostIndex > 0)
+        || (redo && !this.context?.editor.canRedo && this.hostIndex < this.hostHistory.length - 1)) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        void this.moveHostHistory(redo ? 1 : -1);
+        return;
+      }
+    }
     if (!this.saveFile || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 's') return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    if (!this.saving && this.context?.mode === PdfApplicationMode.Edit && this.context.editor.queryStatus() === 1) {
+    if (!this.saving && this.context?.mode === PdfApplicationMode.Edit && this.draftDirty) {
       void this.saveWithHost('commit');
     }
   };
+
+  private async prepareHostEdit(file: File) {
+    const ctx = this.context;
+    const engine = ctx?.engine;
+    if (!ctx?.doc || !engine) throw new Error('The PDF document is not ready.');
+    const content = await file.arrayBuffer();
+    const doc = await taskResult(engine.openDocument({ id: crypto.randomUUID(), name: file.name, content }, ''));
+    let applied = false;
+    const previous = ctx.doc;
+    return { apply: () => {
+      if (!this.hostHistory.length) {
+        this.hostHistory = [{ file: this.documentFile ?? this.file!, operations: structuredClone(this.operations()) }];
+      } else {
+        this.hostHistory[this.hostIndex] = { file: this.documentFile ?? this.file!, operations: structuredClone(this.operations()) };
+      }
+      if (this.hostBaseline > this.hostIndex) this.hostBaseline = -1;
+      this.hostHistory = [...this.hostHistory.slice(0, this.hostIndex + 1), { file, operations: [] }];
+      this.hostIndex++;
+      if (this.hostHistory.length > 20) { this.hostHistory.shift(); this.hostIndex--; this.hostBaseline--; }
+      this.documentFile = file;
+      this.changingDocument = true;
+      ctx.doc = doc;
+      this.changingDocument = false;
+      ctx.currPageIndex = 0;
+      this.saveError = this.error = '';
+      applied = true;
+    }, dispose: async () => {
+      try { await taskResult(engine.closeDocument(applied ? previous : doc)); }
+      catch (error) {
+        if (!applied) throw error;
+        console.error('Failed to release the previous PDF document:', error);
+        this.saveError = 'The edit was applied, but releasing the previous PDF document failed.';
+      }
+    } };
+  }
+
+  private async discardHostEdits() {
+    if (this.saving || !this.savedDocumentFile || !confirmDiscardChanges()) return;
+    const ctx = this.context;
+    this.saving = true;
+    if (ctx) { ctx.editor.isCommitting = true; ctx.notify('editor'); }
+    try {
+      const prepared = await this.prepareHostEdit(this.savedDocumentFile);
+      try {
+        prepared.apply();
+        this.hostHistory = [];
+        this.hostIndex = this.hostBaseline = 0;
+        this.draftSync.refresh();
+      } finally { await prepared.dispose?.(); }
+    } catch (error) {
+      console.error('Failed to discard PDF host edits:', error);
+      this.saveError = error instanceof Error ? error.message : String(error);
+    } finally {
+      this.saving = false;
+      if (ctx) { ctx.editor.isCommitting = false; ctx.notify('editor'); }
+    }
+  }
+
+  private async moveHostHistory(offset: number) {
+    const ctx = this.context;
+    const engine = ctx?.engine;
+    const entry = this.hostHistory[this.hostIndex + offset];
+    if (!ctx?.doc || !engine || !entry || this.saving) return;
+    const previous = ctx.doc;
+    this.saving = true;
+    ctx.editor.isCommitting = true;
+    ctx.notify('editor');
+    try {
+      const content = await entry.file.arrayBuffer();
+      const doc = await taskResult(engine.openDocument({ id: crypto.randomUUID(), name: entry.file.name, content }, ''));
+      this.hostHistory[this.hostIndex] = { file: this.documentFile!, operations: structuredClone(this.operations()) };
+      this.changingDocument = true;
+      ctx.doc = doc;
+      ctx.editor.isCommitting = false;
+      for (const operation of entry.operations) {
+        const page = doc.pages.find(page => page.index === operation.page.index);
+        if (page) ctx.editor.exec({ ...structuredClone(operation), page });
+      }
+      this.documentFile = entry.file;
+      this.hostIndex += offset;
+      this.changingDocument = false;
+      ctx.currPageIndex = 0;
+      ctx.editor.isCommitting = true;
+      await taskResult(engine.closeDocument(previous));
+      this.draftSync.refresh();
+    } catch (error) {
+      console.error('Failed to restore PDF draft:', error);
+      this.saveError = error instanceof Error ? error.message : String(error);
+    } finally {
+      this.changingDocument = false;
+      this.saving = false;
+      ctx.editor.isCommitting = false;
+      ctx.notify('editor');
+    }
+  }
 
   private async exportDraft() {
     const ctx = this.context;
@@ -406,7 +568,7 @@ export class PdfViewer extends StyledLitElement {
     const doc = ctx?.doc;
     const original = this.file;
     const save = this.saveFile;
-    if (!ctx || !engine || !doc || !original || !save || this.saving) return;
+    if (!ctx || !engine || !doc || !original || !save || this.saving) return false;
     const revision = this.revision;
     const current = () => revision === this.revision && this.isConnected && this.context === ctx && ctx.doc === doc && this.file === original;
     const indexes = [...this.renderRoot.querySelector('pdf-editor')?.shadowRoot?.querySelectorAll<HTMLInputElement>('input[type="checkbox"]') ?? []]
@@ -434,7 +596,12 @@ export class PdfViewer extends StyledLitElement {
       this.saveNotice = notice;
       if (kind === 'commit') {
         committedFile = { id: crypto.randomUUID(), name: result.name, content: await result.arrayBuffer() };
+        this.documentFile = result;
+        this.savedDocumentFile = result;
+        this.hostHistory = [];
+        this.hostIndex = this.hostBaseline = 0;
       }
+      return true;
     } catch (error) {
       if (current()) {
         console.error('Failed to save PDF with host:', error);
@@ -449,6 +616,7 @@ export class PdfViewer extends StyledLitElement {
           warning.append(alert);
         } else this.saveError = message;
       }
+      return false;
     } finally {
       if (current()) {
         this.saving = false;
@@ -498,6 +666,10 @@ export class PdfViewer extends StyledLitElement {
     this.editorVisible = false;
     this.saving = false;
     this.saveError = this.saveNotice = '';
+    this.documentFile = file;
+    this.savedDocumentFile = file;
+    this.hostHistory = [];
+    this.hostIndex = this.hostBaseline = 0;
     this.addContext(null);
 
     try {

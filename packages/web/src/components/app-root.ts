@@ -22,10 +22,12 @@ import {
   parseEmbedSaveResult,
   parseEmbedGetFileRequest,
   parseEmbedUpdateFileRequest,
+  parseEmbedApplyRequest,
+  parseEmbedDraftRequest,
   requestIdFromMessage,
 } from '../common/embed-protocol';
 import { EDITING_FEATURES_BY_VIEWER, type EmbedEditingConfiguration, type EditingFeature } from '../common/editing-features';
-import type { EmbedSaveFileHandler } from '../common/editing';
+import { MAX_EDIT_BYTES, type EmbedSaveFileHandler } from '../common/editing';
 import {
   EMBED_STYLE_PARAMETERS,
   THEME_MODES,
@@ -80,6 +82,11 @@ export class AppRoot extends StyledLitElement {
   private fileRequestId: string | null = null;
   private fileRevision = 0;
   private synchronizing = false;
+  private sessionId: string | null = null;
+  private hostOperation: 'apply' | 'save' | null = null;
+  private draftRequests = new Set<string>();
+  private lastDraftStatus = '';
+  private statusScheduled = false;
   @state() private fileGeneration = 0;
   private pendingSave: {
     requestId: string; fileRequestId: string; originalFile: File;
@@ -188,6 +195,8 @@ export class AppRoot extends StyledLitElement {
           editing: { defaultEnabled: false, viewers: EDITING_FEATURES_BY_VIEWER },
           saving: { mode: 'host', timeoutMs: EMBED_SAVE_TIMEOUT_MS },
           synchronization: { notifications: 'file-changed', snapshot: 'get-file', update: 'update-file', revisionChecked: true },
+          collaboration: { apply: 'apply-edit', save: 'save-file', state: 'get-draft-state',
+            notifications: 'draft-state', requiresHostEdits: true, sessionChecked: true },
         },
       }));
     } catch (error) {
@@ -211,12 +220,13 @@ export class AppRoot extends StyledLitElement {
     try {
       if (messageType === 'configure') {
         const { requestId, styles, editing } = parseEmbedConfigureRequest(event.data);
-        if (editing && (this.synchronizing || this.pendingSave || !document.dispatchEvent(new Event('editing-state-request', { cancelable: true })))) {
+        if (editing && (this.hostOperation || this.synchronizing || this.pendingSave || !document.dispatchEvent(new Event('editing-state-request', { cancelable: true })))) {
           throw new EmbedRequestError('editing-busy', 'Finish or discard the current edits before changing editing permissions.');
         }
         applyEmbedStyles(styles);
         if (editing) this.editingConfiguration = editing;
         this.postEmbedMessage({ type: 'configure-result', requestId, ok: true, editing: this.editingConfiguration });
+        this.scheduleDraftStatus();
         return;
       }
       if (messageType === 'save-result') {
@@ -228,17 +238,80 @@ export class AppRoot extends StyledLitElement {
         }
         return;
       }
+      if (messageType === 'get-draft-state') {
+        const request = parseEmbedDraftRequest(event.data, messageType);
+        if (!this.selectedFile) throw new EmbedRequestError('no-file', 'No file is open.');
+        if (request.fileRequestId !== this.fileRequestId) throw new EmbedRequestError('revision-conflict', 'The requested file is no longer open.');
+        this.postEmbedMessage({ type: 'get-draft-state-result', requestId: request.requestId, ok: true, ...this.draftStatus() });
+        return;
+      }
+      if (messageType === 'apply-edit' || messageType === 'save-file') {
+        const request = messageType === 'apply-edit' ? parseEmbedApplyRequest(event.data) : parseEmbedDraftRequest(event.data, 'save-file');
+        const viewer = await this.currentEmbeddedViewer(request.fileRequestId);
+        const session = viewer.draftSession;
+        const state = session?.refresh();
+        if (request.sessionId !== this.sessionId) {
+          throw new EmbedRequestError('revision-conflict', 'The draft or file session has changed.');
+        }
+        if (this.draftRequests.has(request.requestId)) throw new EmbedRequestError('duplicate-request', 'This draft request ID has already been used; inspect current state before retrying.');
+        if (request.baseRevision !== this.fileRevision) throw new EmbedRequestError('revision-conflict', 'The draft has changed.');
+        if (this.hostOperation || this.synchronizing || this.pendingSave || state?.busy) throw new EmbedRequestError('editing-busy', 'An editor operation is in progress.');
+        if (!session?.actions || !viewer.hostEditEnabled) throw new EmbedRequestError('editing-unsupported', 'Enable editing.hostEdits and an editing feature for this viewer.');
+        if (this.draftRequests.size >= 256) throw new EmbedRequestError('invalid-request', 'Draft request limit reached; open a new file session after resolving unsaved changes.');
+        this.draftRequests.add(request.requestId);
+        const revision = this.fileRevision;
+        const sessionId = this.sessionId;
+        this.hostOperation = messageType === 'apply-edit' ? 'apply' : 'save';
+        this.scheduleDraftStatus();
+        try {
+          let acceptedRevision: number | undefined;
+          let acceptedDirty: boolean | undefined;
+          if ('file' in request && request.file instanceof File) {
+            if (request.file.size > MAX_EDIT_BYTES) throw new EmbedRequestError('file-too-large', 'Undoable host edits are limited to 5 MiB.');
+            if (request.file.name !== viewer.currentFile?.name && request.file.name !== this.selectedFile?.name) {
+              throw new EmbedRequestError('invalid-file', 'Draft edits cannot rename or change the file format; use update-file for replacement.');
+            }
+            const prepared = await session.actions.prepare(request.file);
+            try {
+              session.refresh();
+              if (this.sessionId !== sessionId || this.fileRevision !== revision || session.refresh().busy) {
+                throw new EmbedRequestError('revision-conflict', 'The draft changed while preparing the edit.');
+              }
+              prepared.apply();
+              session.refresh();
+              acceptedRevision = this.fileRevision;
+              acceptedDirty = session.refresh().dirty;
+            } finally { await prepared.dispose?.(); }
+          } else {
+            const saved = await session.actions.save();
+            if (saved === false) throw new EmbedRequestError('save-failed', session.refresh().error || 'The editor could not save the file.');
+            session.refresh();
+          }
+          this.postEmbedMessage({ type: `${messageType}-result`, requestId: request.requestId, ok: true,
+            fileRequestId: this.fileRequestId, sessionId, revision: acceptedRevision ?? this.fileRevision,
+            dirty: acceptedDirty ?? session.refresh().dirty });
+        } catch (error) {
+          if (error instanceof EmbedRequestError) throw error;
+          throw new EmbedRequestError(messageType === 'apply-edit' ? 'apply-failed' : 'save-failed',
+            error instanceof Error ? error.message : 'The editor operation failed.');
+        } finally {
+          this.hostOperation = null;
+          this.scheduleDraftStatus();
+        }
+        return;
+      }
       if (messageType === 'get-file') {
         const request = parseEmbedGetFileRequest(event.data);
         const viewer = await this.currentEmbeddedViewer(request.fileRequestId);
         const session = viewer.draftSession;
         const state = session?.refresh();
-        if (this.synchronizing || this.pendingSave || state?.busy) {
+        if (this.hostOperation || this.synchronizing || this.pendingSave || state?.busy) {
           throw new EmbedRequestError('editing-busy', 'Wait for the current editing or synchronization operation to finish.');
         }
         const revision = this.fileRevision;
         const original = this.selectedFile;
         this.synchronizing = true;
+        this.scheduleDraftStatus();
         try {
           let file: File;
           try {
@@ -254,15 +327,15 @@ export class AppRoot extends StyledLitElement {
           }
           if (file.size > MAX_EMBED_FILE_SIZE) throw new EmbedRequestError('file-too-large', 'The snapshot exceeds the embed file size limit.');
           this.postEmbedMessage({ type: 'get-file-result', requestId: request.requestId, fileRequestId: this.fileRequestId,
-            ok: true, revision, dirty: state?.dirty ?? false, file });
-        } finally { this.synchronizing = false; }
+            ok: true, sessionId: this.sessionId, revision, dirty: state?.dirty ?? false, file });
+        } finally { this.synchronizing = false; this.scheduleDraftStatus(); }
         return;
       }
       if (messageType === 'update-file') {
         const request = parseEmbedUpdateFileRequest(event.data);
         const viewer = await this.currentEmbeddedViewer(request.fileRequestId);
         const state = viewer.draftSession?.refresh();
-        if (this.synchronizing || this.pendingSave || state?.busy) {
+        if (this.hostOperation || this.synchronizing || this.pendingSave || state?.busy) {
           throw new EmbedRequestError('editing-busy', 'Wait for the current editing or synchronization operation to finish.');
         }
         if (request.baseRevision !== this.fileRevision) {
@@ -275,21 +348,27 @@ export class AppRoot extends StyledLitElement {
           ok: true, revision: this.fileRevision, dirty: false,
           file: { name: request.file.name, size: request.file.size, type: request.file.type } });
         this.postFileChanged(false);
+        this.scheduleDraftStatus();
         return;
       }
       const { requestId, file } = parseEmbedOpenFileRequest(event.data);
-      if (this.synchronizing || this.pendingSave) throw new EmbedRequestError('editing-busy', 'Wait for the pending save or synchronization before opening another file.');
+      if (this.hostOperation || this.synchronizing || this.pendingSave) throw new EmbedRequestError('editing-busy', 'Wait for the pending save or synchronization before opening another file.');
       if (!this.openFile(file)) {
         throw new EmbedRequestError('invalid-request', t('editing-replacement-cancelled', 'File replacement cancelled because changes were not discarded.'));
       }
       this.fileRequestId = requestId;
       this.fileRevision = 0;
+      this.sessionId = crypto.randomUUID();
+      this.draftRequests.clear();
+      this.lastDraftStatus = '';
+      this.scheduleDraftStatus();
       this.postEmbedMessage({
         type: 'open-file-result',
         requestId,
         ok: true,
         revision: this.fileRevision,
         fileRequestId: requestId,
+        sessionId: this.sessionId,
         file: { name: file.name, size: file.size, type: file.type },
       });
     } catch (error) {
@@ -297,11 +376,12 @@ export class AppRoot extends StyledLitElement {
         ? error
         : new EmbedRequestError('invalid-request', 'Could not process the message');
       this.postEmbedMessage({
-        type: messageType === 'configure' ? 'configure-result' : messageType === 'save-result' ? 'save-result-rejected'
-          : messageType === 'get-file' ? 'get-file-result' : messageType === 'update-file' ? 'update-file-result' : 'open-file-result',
+        type: messageType === 'save-result' ? 'save-result-rejected'
+          : ['configure', 'get-file', 'update-file', 'apply-edit', 'save-file', 'get-draft-state'].includes(messageType) ? `${messageType}-result` : 'open-file-result',
         requestId: requestIdFromMessage(event.data),
         ok: false,
-        ...(['get-file', 'update-file'].includes(messageType) ? { fileRequestId: this.fileRequestId, revision: this.fileRevision } : {}),
+        ...(['get-file', 'update-file', 'apply-edit', 'save-file', 'get-draft-state'].includes(messageType)
+          ? { fileRequestId: this.fileRequestId, sessionId: this.sessionId, revision: this.fileRevision } : {}),
         error: { code: embedError.code, message: embedError.message },
       });
     }
@@ -322,8 +402,38 @@ export class AppRoot extends StyledLitElement {
   }
 
   private postFileChanged(dirty: boolean) {
-    this.postEmbedMessage({ type: 'file-changed', fileRequestId: this.fileRequestId, revision: this.fileRevision, dirty });
+    this.postEmbedMessage({ type: 'file-changed', fileRequestId: this.fileRequestId, sessionId: this.sessionId, revision: this.fileRevision, dirty });
   }
+
+  private draftStatus() {
+    const viewer = this.renderRoot.querySelector('viewer-page')?.shadowRoot?.querySelector('file-viewer');
+    const selected = viewer?.file === this.selectedFile && viewer?.readyForSnapshot;
+    const session = selected ? viewer.draftSession : null;
+    const state = session?.refresh();
+    const phase = this.pendingSave || this.hostOperation === 'save' ? 'saving'
+      : !selected ? 'initializing'
+      : state?.error && !state.initialized ? 'error'
+      : state?.busy && !state.initialized ? 'initializing'
+      : state?.busy || this.hostOperation || this.synchronizing ? 'busy' : 'ready';
+    const available = !!session?.actions && !!viewer?.hostEditEnabled && phase === 'ready' && this.draftRequests.size < 256;
+    return { fileRequestId: this.fileRequestId, sessionId: this.sessionId, revision: this.fileRevision,
+      dirty: state?.dirty ?? false, phase, canApply: available, canSave: available,
+      error: state?.error || null, editorInitialized: state?.initialized ?? false,
+      render: state?.render ?? { status: 'not-reported' } };
+  }
+
+  private scheduleDraftStatus = () => {
+    if (this.statusScheduled || !this.embedMode || !this.fileRequestId) return;
+    this.statusScheduled = true;
+    queueMicrotask(() => {
+      this.statusScheduled = false;
+      const state = this.draftStatus();
+      const status = JSON.stringify([state.sessionId, state.phase, state.canApply, state.canSave, state.error, state.render]);
+      if (status === this.lastDraftStatus) return;
+      this.lastDraftStatus = status;
+      this.postEmbedMessage({ type: 'draft-state', ...state });
+    });
+  };
 
   private handleDraftChange = (event: CustomEvent<{ file: File }>) => {
     event.stopPropagation();
@@ -337,6 +447,7 @@ export class AppRoot extends StyledLitElement {
     const pending = this.pendingSave;
     if (!pending) return;
     this.pendingSave = null;
+    this.scheduleDraftStatus();
     window.clearTimeout(pending.timer);
     if (error) pending.reject(error);
     else pending.resolve();
@@ -355,10 +466,11 @@ export class AppRoot extends StyledLitElement {
         this.finishSave(new Error('The host did not acknowledge saving within 60 seconds. Your edits have been retained.'));
       }, EMBED_SAVE_TIMEOUT_MS);
       this.pendingSave = { requestId, fileRequestId, originalFile, resolve, reject, timer };
+      this.scheduleDraftStatus();
       try {
         const session = this.renderRoot.querySelector('viewer-page')?.shadowRoot?.querySelector('file-viewer')?.draftSession;
         session?.refresh();
-        this.postEmbedMessage({ type: 'save-request', requestId, fileRequestId, viewer, file, revision: this.fileRevision });
+        this.postEmbedMessage({ type: 'save-request', requestId, fileRequestId, sessionId: this.sessionId, viewer, file, revision: this.fileRevision });
       } catch (error) {
         this.finishSave(error instanceof Error ? error : new Error('Could not send the edited file to the host.'));
       }
@@ -371,7 +483,8 @@ export class AppRoot extends StyledLitElement {
     event.stopPropagation();
     if (this.embedMode && this.fileRequestId && event.detail.file === this.selectedFile) {
       this.postEmbedMessage({ type: 'editing-capabilities', fileRequestId: this.fileRequestId,
-        viewer: event.detail.viewer, supported: event.detail.supported, enabled: event.detail.enabled, revision: this.fileRevision });
+        sessionId: this.sessionId, viewer: event.detail.viewer, supported: event.detail.supported, enabled: event.detail.enabled, revision: this.fileRevision });
+      this.scheduleDraftStatus();
     }
   };
 
@@ -411,6 +524,7 @@ export class AppRoot extends StyledLitElement {
           .saveFile=${this.embedMode ? this.saveEditedFile : null}
           @editing-capabilities=${this.handleEditingCapabilities}
           @editing-draft-change=${this.handleDraftChange}
+          @editing-draft-status=${this.scheduleDraftStatus}
           @back-to-home=${this.handleBackToHome}
         ></viewer-page>
       `)}`;

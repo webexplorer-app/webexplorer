@@ -35,6 +35,7 @@
       <li><a href="#open-file">Opening and replacing files</a></li>
       <li><a href="#configure">Appearance</a></li>
       <li><a href="#synchronization">Host and AI editing</a></li>
+      <li><a href="#collaboration">Undoable host edits and explicit saves</a></li>
       <li><a href="#errors">Errors and limitations</a></li>
     </ul>
   </nav>
@@ -212,6 +213,10 @@
     synchronization: {
       notifications: 'file-changed', snapshot: 'get-file',
       update: 'update-file', revisionChecked: true
+    },
+    collaboration: {
+      apply: 'apply-edit', save: 'save-file', state: 'get-draft-state',
+      notifications: 'draft-state', requiresHostEdits: true, sessionChecked: true
     }
   }
 }</code></pre>
@@ -506,7 +511,8 @@ window.addEventListener('message', event =&gt; {
   if (message.type === 'open-file-result' &amp;&amp; message.ok) {
     currentFileRequestId = message.fileRequestId;
   }
-  if (!['get-file-result', 'update-file-result'].includes(message.type)) return;
+  if (!['get-file-result', 'update-file-result', 'apply-edit-result',
+    'save-file-result', 'get-draft-state-result', 'configure-result'].includes(message.type)) return;
   const pendingRequest = syncRequests.get(message.requestId);
   if (!pendingRequest || pendingRequest.type + '-result' !== message.type) return;
   syncRequests.delete(message.requestId);
@@ -548,8 +554,162 @@ async function editWithAI(editFile) {
   });
 }</code></pre>
     </section>
+    <section id="collaboration">
+      <h2>8. Undoable host edits and explicit saves</h2>
+      <p>Negotiate <code>ready.capabilities.collaboration</code>, not just protocol version 1.
+        These additive operations do not change <code>update-file</code>: that operation
+        still replaces the file with a clean baseline and clears undo. No AI or workflow
+        execution runs inside the viewer.</p>
+      <h3>Explicit opt-in and file-session tokens</h3>
+      <p>Both new mutations require <code>editing.enabled: true</code>,
+        <code>editing.hostEdits: true</code>, and at least one enabled content-editing feature
+        for the selected viewer. PDF extraction alone is not a content-editing feature.
+        <code>hostEdits</code> defaults to false and is replaced, not merged, by editing
+        configuration. It grants the trusted host full-content editing within the current
+        format; it is not restricted to individual cells, nodes, annotations, or image tools.</p>
+      <pre><code>{
+  protocol: 'webexplorer', version: 1, type: 'configure', requestId: 'host-editing',
+  editing: { enabled: true, hostEdits: true, viewers: { flow: ['source', 'flow-visual'] } }
+}</code></pre>
+      <p>Every accepted <code>open-file</code> now returns a fresh opaque
+        <code>sessionId</code>, even if a host reuses its open request ID. The token is also
+        included in snapshots, draft-state, change notifications, capabilities, and save
+        requests. Include the snapshot's <code>sessionId</code>, <code>fileRequestId</code>,
+        and unchanged <code>revision</code> when applying/saving. A new open or iframe reload
+        invalidates old tokens. <code>update-file</code> remains within the same session.</p>
+      <h3>Host &rarr; viewer: <code>apply-edit</code></h3>
+      <pre><code>{
+  protocol: 'webexplorer', version: 1, type: 'apply-edit', requestId: 'ai-edit-1',
+  fileRequestId: 'file-1', sessionId: snapshot.sessionId,
+  baseRevision: snapshot.revision, file: aiEditedFile
+}
+// Response:
+{
+  protocol: 'webexplorer', version: 1, type: 'apply-edit-result', requestId: 'ai-edit-1',
+  ok: true, fileRequestId: 'file-1', sessionId: snapshot.sessionId,
+  revision: 5, dirty: true
+}</code></pre>
+      <ul>
+        <li>Supply the same File or byte payload shape as open-file. Keep the current filename
+          and format; renaming/reselecting a viewer belongs to update-file. Undoable host-edit
+          payloads are limited to 5 MiB, including PDF, to bound retained history.
+          Existing editor-specific encoding/format/dimension constraints also apply.
+          The unchanged open-file/update-file transport limit is still 200 MiB.</li>
+        <li>The editor validates/prepares the candidate, then rechecks the revision immediately
+          before applying it. Concurrent local edits cause <code>revision-conflict</code>.
+          Rejected candidates do not replace the draft or consume its undo history.</li>
+        <li>A changed source is one isolated CodeMirror transaction, including structured
+          JSON/notebook/Flow views. Invalid source syntax is retained for repair; normal
+          validation still runs before save. A byte-identical source replacement can remain
+          clean, just like typing the original text; use save-file to persist a clean import.
+          WASM payloads are compiled binary modules, not WAT text.</li>
+        <li>Table/byte and WAV imports add one file-history state; pending cells are preserved
+          as the preceding undo point. Raster imports keep prior transforms and input files
+          available to Undo/Redo. Binary inputs are validated before replacing live state.
+          File-history editors retain at most 20 states, as with normal editing.</li>
+        <li>PDF imports validate the candidate before switching the displayed document.
+          The toolbar adds Undo host edit / Redo host edit controls, with native annotation
+          undo/redo taking precedence; keyboard undo also crosses a host-edit boundary.
+          Undoing an import restores the preceding document and pending native operations.
+          A successful PDF commit uses the existing history-reset behavior; a failed commit
+          retains both host edits and native operations.</li>
+        <li>Application does not download, save, execute, reload the iframe, or change the
+          original input File. Unapplied panel fields are not part of the document transaction.</li>
+      </ul>
+      <h3>Host &rarr; viewer: <code>save-file</code></h3>
+      <pre><code>{
+  protocol: 'webexplorer', version: 1, type: 'save-file', requestId: 'user-save-1',
+  fileRequestId: 'file-1', sessionId: snapshot.sessionId, baseRevision: snapshot.revision
+}</code></pre>
+      <p>Call only for an explicit user-authorized save. The viewer initializes the editor if
+        necessary, validates/exports its current draft, and issues the existing
+        <code>save-request</code> with a separate generated request ID. The host must compile
+        and durably persist the File before acknowledging that save request. Only then does
+        <code>save-file-result</code> return <code>ok: true</code>, current revision and dirty
+        state. A clean imported file is saved too, without synthetic edits. Export, validation,
+        persistence failure or timeout returns <code>save-failed</code>; current content,
+        dirty state and undo remain available. Concurrent commands/saves return
+        <code>editing-busy</code>. No download fallback is used.</p>
+      <h3>Readiness and state</h3>
+      <p><code>get-draft-state</code> takes requestId and fileRequestId and returns
+        <code>get-draft-state-result</code> with the following fields. It is available during
+        initialization and saves. Unsolicited <code>draft-state</code> sends these fields on
+        lifecycle/availability/diagnostic changes; keep using <code>file-changed</code> for
+        revision/dirty changes. Neither acceptance nor editing-capabilities proves rendering succeeded.</p>
+      <pre><code>{
+  fileRequestId: 'file-1', sessionId: 'opaque-token', revision: 5, dirty: true,
+  phase: 'ready', // initializing | busy | saving | ready | error
+  canApply: true, canSave: true, editorInitialized: true, error: null,
+  render: { status: 'ready' } // initializing | ready | error | not-reported; optional message
+}</code></pre>
+      <p>canApply/canSave indicate permission and operational availability, not guaranteed
+        validity or persistence. ready means the selected viewer is available; an editor
+        can initialize lazily on the first action. PDF reports document-open readiness/errors;
+        initialized Flow and JSON-family source editors report validation diagnostics.
+        Other renderers report <code>not-reported</code>: the protocol does not falsely
+        certify their parsing or pixel-render completion. An error message describes the
+        current editor failure; invalid draft syntax can coexist with phase ready.</p>
+      <h3>Review-before-save chat example</h3>
+      <p>Add this script after the quick-start and synchronization examples. Enable it
+        after ready, before allowing edits; the editing configuration is a full replacement.
+        Call applyDraftWithAI from chat and saveDraftForUser from an explicit Save action.
+        The quick-start's save-request handler remains responsible for persistence.</p>
+      <pre><code id="collaboration-example-code">async function enableHostCollaboration(viewers) {
+  return requestViewer('configure', {
+    editing: { enabled: true, hostEdits: true, ...(viewers ? { viewers } : {}) }
+  });
+}
+
+async function applyDraftWithAI(editFile) {
+  const fileRequestId = currentFileRequestId;
+  if (!fileRequestId) throw new Error('Open a file before asking AI to edit it.');
+  const snapshot = await requestViewer('get-file', { fileRequestId });
+  const file = await editFile(snapshot.file);
+  if (!(file instanceof File)) throw new Error('The host editor must return a File.');
+  if (fileRequestId !== currentFileRequestId) throw new Error('The open file changed.');
+  return requestViewer('apply-edit', {
+    fileRequestId, sessionId: snapshot.sessionId, baseRevision: snapshot.revision, file
+  });
+}
+
+async function saveDraftForUser() {
+  const fileRequestId = currentFileRequestId;
+  if (!fileRequestId) throw new Error('Open a file before saving.');
+  const state = await requestViewer('get-draft-state', { fileRequestId });
+  if (!state.canSave) throw new Error('The editor is not available for saving.');
+  return requestViewer('save-file', {
+    fileRequestId, sessionId: state.sessionId, baseRevision: state.revision
+  });
+}</code></pre>
+      <h3>Correlation, duplicate requests, and close/reload</h3>
+      <ul>
+        <li>Use a fresh request ID for each apply-edit/save-file attempt. Once admitted, the
+          ID is consumed within that session, even on failure. Reusing it returns
+          <code>duplicate-request</code> and never replays the mutation or starts another save.
+          Permission/busy/revision rejections before admission do not consume the ID.
+          At most 256 admitted draft requests are retained per open session; after that,
+          resolve dirty state and open a new session. This bounds replay bookkeeping.</li>
+        <li>After a missing response, query state and snapshot; never automatically resend a
+          mutation under a new ID. Serialize host mutations and apply your own response
+          timeouts. Existing save-result correlation and the 60-second save timeout remain.</li>
+        <li>For close/navigation, the host owns an accessible Save / Discard / Cancel
+          confirmation. Stop other host mutations and make the iframe inert while the
+          host modal owns focus, before querying state; this prevents a local typing race
+          between the final state check and removal. Restore interactivity on Cancel or
+          save failure. Refuse close while initializing, busy or saving.
+          Cancel keeps the iframe. Save uses save-file with the current token/revision and
+          closes only after success and a fresh state check proves no newer dirty edits.
+          Discard removes the iframe only after explicit user confirmation; do not send
+          update-file as an implicit discard. Clean never means known durably persisted:
+          the host must track newly imported/unpersisted files itself.</li>
+        <li>In-memory drafts/history/revisions are lost on reload. get-file may be used for
+          host-owned recovery snapshots but is not a save acknowledgment. Persist recovery
+          content before closing when recovery is promised. Reopen after ready and discard
+          all prior session tokens and pending command assumptions.</li>
+      </ul>
+    </section>
     <section id="errors">
-      <h2>8. Errors and limitations</h2>
+      <h2>9. Errors and limitations</h2>
       <pre><code>{
   protocol: 'webexplorer', version: 1, type: 'open-file-result',
   requestId: 'file-3',
@@ -566,10 +726,14 @@ async function editWithAI(editFile) {
         <li><code>no-file</code>: synchronization was requested before opening a file.</li>
         <li><code>revision-conflict</code>: another file/revision is current, or an export raced a draft change.</li>
         <li><code>snapshot-failed</code>: the current draft could not be represented as a File; the draft is retained.</li>
+        <li><code>editing-unsupported</code>: host mutation permissions or an editable viewer are unavailable.</li>
+        <li><code>apply-failed</code>: the candidate violates editor size, encoding or format constraints.</li>
+        <li><code>save-failed</code>: validation, export or host persistence failed.</li>
+        <li><code>duplicate-request</code>: a draft mutation request ID was already admitted in this session.</li>
       </ul>
       <p>For <code>configure</code>, failures use <code>configure-result</code>;
         malformed <code>save-result</code> uses <code>save-result-rejected</code>.
-        Synchronization failures use <code>get-file-result</code> or <code>update-file-result</code>
+        Synchronization/collaboration failures use the corresponding <code>&lt;request-type&gt;-result</code>
         with <code>ok: false</code>, the current <code>fileRequestId</code> (or null) and revision. Other
         rejected messages from the trusted parent use <code>open-file-result</code>,
         including unsupported types. Invalid or absent request IDs are echoed as an empty
@@ -577,7 +741,7 @@ async function editWithAI(editFile) {
         change; branch on <code>error.code</code>, not message text.</p>
       <p>PostMessage serialization/transfer failures occur in the sending browser and
         cannot receive a protocol response. Version 1 has no URL-fetch, close-file,
-        download-completion, progress, resize, or render-status messages.
+        download-completion, progress, resize, or universal render-completion messages.
         File data is passed to the viewer in the browser; this protocol does not upload
         it to a server. Some formats can still request external resources, such as map
         tiles or referenced assets, so embedding is not a network-isolation guarantee.</p>

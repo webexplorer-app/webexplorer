@@ -1,4 +1,7 @@
 choose-file = ファイルを選択
+editing-host-history = ホストの編集
+editing-undo-host = ホストの編集を元に戻す
+editing-redo-host = ホストの編集をやり直す
 editing-edit = ソースを編集
 editing-json-fields = JSON フィールドを編集
 editing-json-field-number = フィールド番号

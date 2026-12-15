@@ -491,6 +491,18 @@ Native WebViews need an HTTP(S) host page wrapping the iframe and their own brid
 to the chat UI; native-only/top-level or opaque-origin messaging is not added.
 See the [synchronization contract and host chat example](./public/embed.html#synchronization).
 
+For review-before-save collaboration, negotiate `ready.capabilities.collaboration`
+and opt in with `editing: { enabled: true, hostEdits: true }` plus the desired
+viewer feature allowlist. `apply-edit` accepts the snapshot's `fileRequestId`,
+`sessionId` and `baseRevision` and applies an undoable draft edit across all
+editable viewers; it never silently changes `update-file` semantics. `save-file`
+requests an explicit user-authorized save, including clean imports, through the
+existing acknowledged host-persistence flow. `get-draft-state` / `draft-state`
+report readiness, permission/availability, busy/saving and supported diagnostics.
+Hosts own Save/Discard/Cancel close confirmation and recovery storage. See the
+[collaboration contract](./public/embed.html#collaboration) for format-specific
+undo behavior, duplicate-request rules, limits and truthful rendering status.
+
 ### Appearance
 
 The iframe URL supports these optional presentation parameters:
