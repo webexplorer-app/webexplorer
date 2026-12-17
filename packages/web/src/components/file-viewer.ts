@@ -17,7 +17,7 @@ import './viewers/default-viewer';
 
 // Lazy load function map - explicit imports for Vite code splitting
 const VIEWER_LOADERS: Record<string, () => Promise<unknown>> = {
-  'flow-viewer': () => import('./viewers/flow-viewer'),
+  'plan-viewer': () => import('./viewers/plan-viewer'),
   'pdf-viewer': () => import('./viewers/pdf-viewer'),
   'word-viewer': () => import('./viewers/word-viewer'),
   'naodoc-viewer': () => import('./viewers/naodoc-viewer'),
@@ -115,7 +115,7 @@ export class FileViewer extends StyledLitElement {
   }
 
   private supportsSourceEditing() {
-    return ['flow', 'code', 'tree', 'markdown', 'naodoc', 'mermaid', 'graphviz', 'plantuml',
+    return ['plan', 'code', 'tree', 'markdown', 'naodoc', 'mermaid', 'graphviz', 'plantuml',
       'vega', 'geojson', 'drawio', 'excalidraw', 'tiledmap', 'config', 'subtitle',
       'ical', 'log', 'diff', 'url', 'clipboard', 'notebook', 'mbox', 'rtf', 'wasm'].includes(this.viewerType)
       || (this.viewerType === 'email' && ['eml', 'mht', 'mhtml'].includes(this.file?.name.split('.').pop()?.toLowerCase() ?? ''))
@@ -146,7 +146,7 @@ export class FileViewer extends StyledLitElement {
     if (!this.supportsSourceEditing()) return [];
     return ['source', ...(supportsJsonEditing(this.viewerType, this.file) ? ['json' as const] : []),
       ...(this.viewerType === 'notebook' ? ['notebook' as const] : []),
-      ...(this.viewerType === 'flow' ? ['flow-visual' as const] : [])];
+      ...(this.viewerType === 'plan' ? ['plan-visual' as const] : [])];
   }
 
   private get editingFeatures() {
@@ -406,8 +406,8 @@ export class FileViewer extends StyledLitElement {
 
   private renderViewer(file: File) {
     switch (this.viewerType) {
-      case 'flow':
-        return html`<flow-viewer .file=${file} .darkMode=${this.darkMode}></flow-viewer>`;
+      case 'plan':
+        return html`<plan-viewer .file=${file} .darkMode=${this.darkMode}></plan-viewer>`;
       case 'pdf':
         return html`<pdf-viewer .file=${file} .editingFeatures=${this.editingFeatures} .saveFile=${this.fileSaver}></pdf-viewer>`;
       case 'word':

@@ -10,10 +10,10 @@ export async function expectPanelBoundary(panel: Locator, dark: boolean) {
   await expect(panel).not.toHaveCSS('box-shadow', 'none');
 }
 
-export async function expectPanelSpacing(panel: Locator, toolbar: Locator) {
+export async function expectPanelSpacing(panel: Locator, toolbar: Locator, offset = 0) {
   await expect.poll(async () => {
     const [bounds, chrome] = await Promise.all([panel.boundingBox(), toolbar.boundingBox()]);
-    return Math.abs(bounds!.y - chrome!.y - chrome!.height - 8);
+    return Math.abs(bounds!.y - chrome!.y - chrome!.height - 8 - offset);
   }).toBeLessThan(1);
   await expect.poll(() => panel.evaluate(element =>
     element.ownerDocument.defaultView!.innerHeight - element.getBoundingClientRect().bottom,

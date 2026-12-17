@@ -24,7 +24,7 @@ The implementation adds:
 
 The host owns close confirmation using state plus explicit save, as agreed.
 There is no second close-dialog protocol. Rendering status is explicit about
-coverage: PDF open status and initialized Flow/JSON source diagnostics are
+coverage: PDF open status and initialized Plan/JSON source diagnostics are
 reported; other renderers use `not-reported`, not a false success signal.
 Identical source imports may stay clean, matching normal editor dirty semantics.
 Binary file histories retain 20 states; PDF host imports have explicit toolbar
@@ -38,7 +38,7 @@ Integration coverage lives in [the embed tests](../e2e/embed.spec.ts).
 
 ## Goal and ownership
 
-Assistant creates a named `.flow` document and opens it in WebExplorer in a
+Assistant creates a named `.plan` document and opens it in WebExplorer in a
 WebView. WebExplorer owns file preview, source/visual editing, the live buffer,
 dirty state, editing undo/redo and user save actions. A floating Assistant chat
 asks an authenticated, durable host session to generate changes. The model
@@ -59,8 +59,8 @@ the version alone is insufficient.
 
 | Requirement | Documented support | Remaining gap |
 | --- | --- | --- |
-| Read the current unsaved draft | `get-file` returns a structured-cloned `File`, file identity, revision and dirty state | None for Flow snapshots; verify runtime behavior |
-| Read temporarily invalid Flow syntax | `get-file` includes current UTF-8 Flow source even when its syntax is invalid | None for source syntax; visual property fields require Apply first |
+| Read the current unsaved draft | `get-file` returns a structured-cloned `File`, file identity, revision and dirty state | None for Plan snapshots; verify runtime behavior |
+| Read temporarily invalid Plan syntax | `get-file` includes current UTF-8 Plan source even when its syntax is invalid | None for source syntax; visual property fields require Apply first |
 | Observe edits and saved-state changes | `file-changed` reports file identity, revision and dirty state | No initialization, saving, edit/save availability or render-status reporting |
 | Detect concurrent edits or a changed document | `update-file` requires matching `fileRequestId` and `baseRevision`; otherwise `revision-conflict` | Retain these checks for a future edit transaction |
 | Apply AI source as an editable draft | `update-file` provides full replacement within the same file session | Replacement clears undo/selection and establishes a clean baseline |
@@ -120,7 +120,7 @@ host keeps the corresponding feature unavailable.
 ### 1. Retain the supported snapshot and revision contract
 
 Reuse `get-file` and `file-changed` rather than introduce duplicate snapshot APIs.
-Preserve consistent snapshots, invalid Flow source support, revision checks,
+Preserve consistent snapshots, invalid Plan source support, revision checks,
 documented limits and exact parent/frame origin checks.
 State explicitly whether any additional opt-in is required for new draft-edit
 capabilities. Existing synchronization support must not imply support for
@@ -181,7 +181,7 @@ current protocol explicitly loses in-memory drafts/revisions on iframe reload.
 
 ## Proposed Assistant sequence after upstream support
 
-1. Negotiate the documented draft capabilities and open the named `.flow` file.
+1. Negotiate the documented draft capabilities and open the named `.plan` file.
 2. On chat submission, use `get-file` to snapshot the current draft and revision.
 3. Generate/validate a candidate in the host's existing durable WebSocket turn.
    The viewer does not receive model credentials or execute workflow actions.
@@ -197,7 +197,7 @@ current protocol explicitly loses in-memory drafts/revisions on iframe reload.
 
 Retain regression coverage for the newly documented synchronization behavior:
 
-- A snapshot includes manual unsaved source, including syntactically invalid Flow.
+- A snapshot includes manual unsaved source, including syntactically invalid Plan.
 - Snapshotting does not save, change focus, clear dirty state or consume undo.
 - User edits during a multi-minute AI turn cause a revision conflict, not overwrite.
 - Changing the open file invalidates an older snapshot/apply request.

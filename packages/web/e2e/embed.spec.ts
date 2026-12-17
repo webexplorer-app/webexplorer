@@ -36,30 +36,30 @@ async function applyHostEdit(page: Page, name: string, bytes: Buffer | string, b
   return waitMessage(page, 'apply-edit-result', requestId);
 }
 
-test('Flow host edits are opt-in, revision-checked, dirty, undoable and retain invalid source diagnostics', async ({ page }) => {
-  await startEditingEmbed(page, { flow: ['source', 'flow-visual'] });
-  const original = 'flow 1;\nentry Main;\nworkflow Main() { yield null; }\n';
-  await openEmbeddedFile(page, 'draft.flow', Buffer.from(original));
+test('Plan host edits are opt-in, revision-checked, dirty, undoable and retain invalid source diagnostics', async ({ page }) => {
+  await startEditingEmbed(page, { plan: ['source', 'plan-visual'] });
+  const original = '# Plan\n\n1. Original\n\n   > Value pending\n';
+  await openEmbeddedFile(page, 'draft.plan', Buffer.from(original));
   await waitMessage(page, 'editing-capabilities');
-  expect(await applyHostEdit(page, 'draft.flow', original.replace('null', '1'))).toMatchObject({ ok: false, error: { code: 'editing-unsupported' } });
+  expect(await applyHostEdit(page, 'draft.plan', original.replace('pending', '1'))).toMatchObject({ ok: false, error: { code: 'editing-unsupported' } });
   await sendMessage(page, { type: 'configure', requestId: 'allow-host', editing: { enabled: true, hostEdits: true } });
   await waitMessage(page, 'configure-result', 'allow-host');
   const session = page.frameLocator('iframe').locator('source-editor');
   await enterEditing(session, 'source');
   const source = session.getByRole('textbox', { name: 'Source editor', exact: true });
-  await source.fill(original.replace('null', '2'));
+  await source.fill(original.replace('pending', '2'));
   const captured = await collaborationState(page);
-  await source.fill(original.replace('null', '3'));
-  expect(await applyHostEdit(page, 'draft.flow', original.replace('null', '4'), captured)).toMatchObject({ ok: false, error: { code: 'revision-conflict' } });
+  await source.fill(original.replace('pending', '3'));
+  expect(await applyHostEdit(page, 'draft.plan', original.replace('pending', '4'), captured)).toMatchObject({ ok: false, error: { code: 'revision-conflict' } });
   const before = await collaborationState(page);
-  expect(await applyHostEdit(page, 'draft.flow', 'flow unfinished', before, 'one-ai-edit')).toMatchObject({ ok: true, dirty: true });
-  await expect(source).toHaveText('flow unfinished');
+  expect(await applyHostEdit(page, 'draft.plan', 'plan unfinished', before, 'one-ai-edit')).toMatchObject({ ok: true, dirty: true });
+  await expect(source).toHaveText('plan unfinished');
   expect(await collaborationState(page)).toMatchObject({ render: { status: 'error' }, canSave: true });
-  expect(await applyHostEdit(page, 'draft.flow', 'flow unfinished', before, 'one-ai-edit')).toMatchObject({ ok: false, error: { code: 'duplicate-request' } });
+  expect(await applyHostEdit(page, 'draft.plan', 'plan unfinished', before, 'one-ai-edit')).toMatchObject({ ok: false, error: { code: 'duplicate-request' } });
   await session.getByRole('button', { name: 'Undo', exact: true }).click();
-  expect(Buffer.from((await draftSnapshot(page)).bytes).toString()).toBe(original.replace('null', '3'));
+  expect(Buffer.from((await draftSnapshot(page)).bytes).toString()).toBe(original.replace('pending', '3'));
   await session.getByRole('button', { name: 'Undo', exact: true }).click();
-  await expect(source).not.toContainText('yield 3');
+  await expect(source).not.toContainText('Value 3');
   expect(await page.evaluate(() => (window as EmbedWindow).embedMessages.filter(message => message.type === 'save-request'))).toEqual([]);
 });
 
@@ -143,21 +143,21 @@ test('host apply rechecks revisions after asynchronous preparation and retains i
   await expect(source).toHaveText('# Original');
 });
 
-test('host edits refresh the Flow visual editor and failed compilation never requests persistence', async ({ page }) => {
+test('host edits refresh the Plan visual editor and failed compilation never requests persistence', async ({ page }) => {
   await enableCollaboration(page);
-  const original = 'flow 1;\nentry Main;\nworkflow Main() { yield null; }\n';
-  await openEmbeddedFile(page, 'visual.flow', Buffer.from(original));
+  const original = '# Plan\n';
+  await openEmbeddedFile(page, 'visual.plan', Buffer.from(original));
   const session = page.frameLocator('iframe').locator('source-editor');
   await enterEditing(session);
-  await expect(session.locator('flow-editor svg')).toBeVisible();
-  expect(await applyHostEdit(page, 'visual.flow', original.replace('yield null;', 'let answer = 42; yield answer;'))).toMatchObject({ ok: true, dirty: true });
-  await expect(session.locator('flow-editor')).toContainText('answer');
+  await expect(session.locator('plan-editor svg')).toBeVisible();
+  expect(await applyHostEdit(page, 'visual.plan', original + '\n1. Answer the question\n')).toMatchObject({ ok: true, dirty: true });
+  await expect(session.locator('plan-editor')).toContainText('Answer the question');
   expect(await collaborationState(page)).toMatchObject({ render: { status: 'ready' } });
-  expect(await applyHostEdit(page, 'visual.flow', 'flow broken')).toMatchObject({ ok: true, dirty: true });
+  expect(await applyHostEdit(page, 'visual.plan', 'plan broken')).toMatchObject({ ok: true, dirty: true });
   const state = await collaborationState(page);
-  await sendMessage(page, { type: 'save-file', requestId: 'invalid-flow-save', fileRequestId: 'edited-file',
+  await sendMessage(page, { type: 'save-file', requestId: 'invalid-plan-save', fileRequestId: 'edited-file',
     sessionId: state.sessionId, baseRevision: state.revision });
-  expect(await waitMessage(page, 'save-file-result', 'invalid-flow-save')).toMatchObject({ ok: false, error: { code: 'save-failed' } });
+  expect(await waitMessage(page, 'save-file-result', 'invalid-plan-save')).toMatchObject({ ok: false, error: { code: 'save-failed' } });
   expect(await page.evaluate(() => (window as EmbedWindow).embedMessages.filter(message => message.type === 'save-request'))).toEqual([]);
 });
 
@@ -503,25 +503,26 @@ test('embedded shared toolbar sticks to the iframe top with accessible compact a
   await expect.poll(() => toolbar.evaluate(element => element.getBoundingClientRect().top)).toBe(0);
 });
 
-test('embedded Flow side panes stick below the toolbar without a page-header offset', async ({ page }) => {
+test('embedded Plan side panes stay below the toolbar while the X6 canvas pans', async ({ page }) => {
   await startEditingEmbed(page);
   await page.locator('iframe').evaluate(element => { element.style.height = '500px'; });
-  await openEmbeddedFile(page, 'long.flow', Buffer.from(`flow 1;
-entry Main;
-workflow Main() {
-${Array.from({ length: 30 }, (_, index) => `let value${index} = ${index};`).join('\n')}
-yield null;
-}`));
+  await openEmbeddedFile(page, 'long.plan', Buffer.from(`# Plan
+
+${Array.from({ length: 30 }, (_, index) => `${index + 1}. Review item ${index}`).join('\n')}`));
   const frame = page.frameLocator('iframe');
   const session = frame.locator('source-editor');
   await enterEditing(session);
-  await expect(frame.locator('flow-editor svg')).toBeVisible({ timeout: 15000 });
+  await expect(frame.locator('plan-editor svg')).toBeVisible({ timeout: 15000 });
   const toolbar = frame.getByRole('toolbar', { name: 'File viewer', exact: true });
-  await toolbar.evaluate(element => element.ownerDocument.defaultView!.scrollTo(0, 400));
-  await expect.poll(() => toolbar.evaluate(element => element.ownerDocument.defaultView!.scrollY)).toBeGreaterThan(300);
-  for (const name of ['Node types', 'Node properties']) {
+  const viewport = frame.locator('plan-editor .x6-graph-svg-viewport');
+  const before = await viewport.getAttribute('transform');
+  await frame.locator('plan-editor .canvas').focus();
+  await frame.locator('plan-editor .canvas').press('ArrowDown');
+  await expect(viewport).not.toHaveAttribute('transform', before!);
+  expect(await toolbar.evaluate(element => element.ownerDocument.defaultView!.scrollY)).toBe(0);
+  for (const name of ['Build your plan', 'Step details']) {
     const pane = frame.getByRole('complementary', { name, exact: true });
-    await expectPanelSpacing(pane, toolbar);
+    await expectPanelSpacing(pane, toolbar, 48);
   }
 });
 
@@ -632,13 +633,13 @@ test('editing configuration and save acknowledgments validate atomically', () =>
     protocol: 'webexplorer', version: 1, type: 'configure', requestId: 'config', ...values,
   });
   expect(configure({ styles: {} })).toEqual({ requestId: 'config', styles: {} });
-  expect(configure({ editing: { enabled: true, viewers: { image: ['crop'], flow: ['flow-visual'] } } }).editing)
-    .toEqual({ enabled: true, viewers: { image: ['crop'], flow: ['flow-visual'] } });
+  expect(configure({ editing: { enabled: true, viewers: { image: ['crop'], plan: ['plan-visual'] } } }).editing)
+    .toEqual({ enabled: true, viewers: { image: ['crop'], plan: ['plan-visual'] } });
   expect(configure({ editing: { enabled: true, hostEdits: true } }).editing).toEqual({ enabled: true, hostEdits: true });
   for (const editing of [{}, [], { enabled: 'true' }, { enabled: true, unknown: true },
     { enabled: true, viewers: [] }, { enabled: true, viewers: { missing: [] } },
     { enabled: true, viewers: { image: ['source', 'source'] } }, { enabled: true, viewers: { pdf: ['source'] } },
-    { enabled: true, hostEdits: 'true' }, { enabled: true, viewers: { flow: 'source' } }]) expect(() => configure({ editing })).toThrow();
+    { enabled: true, hostEdits: 'true' }, { enabled: true, viewers: { plan: 'source' } }]) expect(() => configure({ editing })).toThrow();
   expect(() => configure({})).toThrow();
   expect(() => configure({ styles: { text: '#ffffff' }, editing: { enabled: true, viewers: { image: ['wrong'] } } })).toThrow();
   const save = { protocol: 'webexplorer', version: 1, type: 'save-result', requestId: 'save', fileRequestId: 'file', ok: true };
@@ -653,7 +654,7 @@ test('editing configuration and save acknowledgments validate atomically', () =>
   }
 });
 
-for (const name of ['test.json', 'test.png', 'test.csv', 'test.wav', 'test.pdf', 'test.flow']) {
+for (const name of ['test.json', 'test.png', 'test.csv', 'test.wav', 'test.pdf', 'test.plan']) {
   test(`embedded ${name} is read-only until explicitly enabled`, async ({ page }) => {
     await mountEmbed(page, new URLSearchParams({ embed: '1', parentOrigin }));
     const ready = await waitMessage(page, 'ready');
@@ -752,8 +753,8 @@ test('source save timeout and spoofed acknowledgments do not clear dirty state',
   await expect(editor).toContainText('changed');
 });
 
-test('structured-only permissions prevent source mode while saving JSON, notebook, and visual Flow edits', async ({ page }) => {
-  await startEditingEmbed(page, { tree: ['json'], notebook: ['notebook'], flow: ['flow-visual'] });
+test('structured-only permissions prevent source mode while saving JSON, notebook, and visual Plan edits', async ({ page }) => {
+  await startEditingEmbed(page, { tree: ['json'], notebook: ['notebook'], plan: ['plan-visual'] });
   const cases = [
     { name: 'fields.json', source: '{"name":"old"}', viewer: 'json-editor', edit: async () => {
       const session = page.frameLocator('iframe').locator('source-editor');
@@ -766,12 +767,11 @@ test('structured-only permissions prevent source mode while saving JSON, noteboo
       viewer: 'notebook-editor', edit: async () => {
         await page.frameLocator('iframe').getByRole('textbox', { name: 'Cell source', exact: true }).fill('new');
       }, expected: '"source":"new"' },
-    { name: 'empty.flow', source: 'flow 1;\nentry Main;\nworkflow Main() { yield null; }', viewer: 'flow-editor',
+    { name: 'empty.plan', source: '# Plan', viewer: 'plan-editor',
       edit: async () => {
-        const editor = page.frameLocator('iframe').locator('flow-editor');
-        await editor.getByRole('combobox', { name: 'New step type', exact: true }).selectOption('let');
+        const editor = page.frameLocator('iframe').locator('plan-editor');
         await editor.getByRole('button', { name: 'Add step', exact: true }).click();
-      }, expected: 'let value1' },
+      }, expected: '1. Describe this task' },
   ];
   for (const [index, item] of cases.entries()) {
     await openEmbeddedFile(page, item.name, Buffer.from(item.source), `structured-${index}`);
@@ -791,16 +791,16 @@ test('structured-only permissions prevent source mode while saving JSON, noteboo
   }
 });
 
-test('Flow source-only embed permissions override the visual default', async ({ page }) => {
-  await startEditingEmbed(page, { flow: ['source'] });
-  await openEmbeddedFile(page, 'source-only.flow', Buffer.from('flow 1;\nentry Main;\nworkflow Main() { yield null; }'));
+test('Plan source-only embed permissions override the visual default', async ({ page }) => {
+  await startEditingEmbed(page, { plan: ['source'] });
+  await openEmbeddedFile(page, 'source-only.plan', Buffer.from('# Plan'));
   const session = page.frameLocator('iframe').locator('source-editor');
   await enterEditing(session);
   await expect(session.getByRole('textbox', { name: 'Source editor', exact: true })).toBeVisible();
   const modes = session.getByRole('combobox', { name: 'Editing mode', exact: true });
   await expect(modes).toHaveValue('source');
-  await expect(modes.locator('option[value="flow"]')).toHaveCount(0);
-  await expect(session.locator('flow-editor')).toHaveCount(0);
+  await expect(modes.locator('option[value="plan"]')).toHaveCount(0);
+  await expect(session.locator('plan-editor')).toHaveCount(0);
 });
 
 test('image permissions expose only allowed transforms and save edited pixels through the host', async ({ page }) => {
@@ -883,7 +883,7 @@ test('native PDF tools obey permissions and failed host commits retain annotatio
   const panel = pdf.locator('pdf-editor');
   await panel.getByRole('button', { name: 'Pencil', exact: true }).click();
   const canvas = (await pdf.locator('pdf-pages canvas').first().boundingBox())!;
-  const x = canvas.x + canvas.width / 4, y = canvas.y + canvas.height / 4;
+  const x = canvas.x + canvas.width * 0.75, y = canvas.y + canvas.height / 4;
   await page.mouse.move(x, y); await page.mouse.down();
   await page.mouse.move(x + 40, y + 30, { steps: 5 }); await page.mouse.up();
   await expect(panel.getByRole('button', { name: 'Undo', exact: true })).toBeEnabled();

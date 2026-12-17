@@ -165,16 +165,21 @@ export class PdfViewer extends StyledLitElement {
       height: 100%;
     }
     .pdf-body {
+      position: relative;
       display: flex;
       flex: 1;
       min-height: 0;
       overflow: hidden;
     }
     .pdf-body > .ui-viewer-panel {
-      position: static;
-      height: max(0px, calc(100% - 2 * var(--ui-gap, 0.5rem)));
+      position: absolute;
+      top: 0;
+      inset-inline-start: var(--ui-gap, 0.5rem);
+      z-index: 2;
+      max-width: calc(50% - 2 * var(--ui-gap, 0.5rem));
       max-height: max(0px, calc(100% - 2 * var(--ui-gap, 0.5rem)));
     }
+    .pdf-body > .pdf-sidebar { inset-inline-start: auto; inset-inline-end: var(--ui-gap, 0.5rem); }
     .pdf-sidebar {
       width: 240px;
       flex-shrink: 0;
@@ -191,6 +196,8 @@ export class PdfViewer extends StyledLitElement {
       overflow: hidden;
     }
     pdf-toolbar {
+      position: relative;
+      z-index: 3;
       flex-shrink: 0;
     }
     .save-status { padding: 0.5rem 1rem; margin: 0; }
@@ -738,7 +745,7 @@ export class PdfViewer extends StyledLitElement {
           ${this.saveError ? html`<p class="save-status save-error" role="alert">${this.saveError}</p>` : nothing}
           ${this.saveNotice ? html`<p class="save-status" role="status">${this.saveNotice}</p>` : nothing}
           <div class="pdf-body">
-            <!-- Keep the editor beside pages so native keyboard shortcuts include the document. -->
+            <!-- Keep native editor shortcuts listening on the pages' ancestor. -->
             <pdf-editor class="ui-viewer-panel" ?hidden=${!this.editorVisible}></pdf-editor>
             <div class="pdf-sidebar ui-viewer-panel" ?hidden=${!this.sidebarVisible}>
               <pdf-thumbnails></pdf-thumbnails>

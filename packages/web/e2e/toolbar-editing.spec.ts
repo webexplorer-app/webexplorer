@@ -59,22 +59,23 @@ test('Markdown preview panel fits a short viewport and scrolls independently', a
   await expect(panel).toHaveCount(0);
 });
 
-test('Flow visual editor toolbar remains usable over the scrolling canvas', async ({ page }) => {
+test('Plan visual editor toolbar remains usable over the panning canvas', async ({ page }) => {
   await page.goto('/');
   await page.waitForLoadState('networkidle');
   await page.locator('file-picker input[type="file"]').setInputFiles({
-    name: 'long.flow', mimeType: '', buffer: Buffer.from(`flow 1;
-entry Main;
-workflow Main() {
-${Array.from({ length: 30 }, (_, index) => `  let value${index} = ${index};`).join('\n')}
-  yield null;
-}`),
+    name: 'long.plan', mimeType: '', buffer: Buffer.from(`# Plan
+
+${Array.from({ length: 30 }, (_, index) => `${index + 1}. Review item ${index}`).join('\n')}`),
   });
   const session = page.locator('file-viewer > source-editor').first();
   await enterEditing(session);
-  await expect(page.locator('flow-editor .diagram svg')).toBeVisible({ timeout: 15000 });
-  await page.evaluate(() => window.scrollTo(0, 400));
-  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(300);
+  await expect(page.locator('plan-editor .diagram svg')).toBeVisible({ timeout: 15000 });
+  const viewport = page.locator('plan-editor .x6-graph-svg-viewport');
+  const before = await viewport.getAttribute('transform');
+  await page.locator('plan-editor .canvas').focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(viewport).not.toHaveAttribute('transform', before!);
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
   const toolbar = fileToolbar(page);
   await expectFlushToolbar(page, toolbar);
   await toolbar.getByRole('button', { name: 'Exit', exact: true }).click();

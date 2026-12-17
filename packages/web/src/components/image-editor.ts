@@ -16,7 +16,7 @@ export class ImageEditor extends LocalizedLitElement {
     [hidden] { display: none !important; }
     .status, .error { padding: 0.75rem 1rem; overflow-wrap: anywhere; }
     .error { color: var(--error, #dc2626); }
-    .image-layout.has-panel { min-height: min(320px, 70vh); }
+    .image-layout { min-height: min(320px, 70vh); }
     fieldset { min-width: 0; display: flex; flex-direction: column; gap: 0.75rem; margin: 0.75rem; padding: 0; border: 0; }
     fieldset label { display: flex; flex-direction: column; gap: 0.25rem; }
     input { width: 100%; box-sizing: border-box; }
@@ -362,8 +362,9 @@ export class ImageEditor extends LocalizedLitElement {
         ${this.busy ? html`<div role="status">${t('loading', 'Loading...')}</div>` : nothing}
         ${this.canvas ? html`
           <div class="status">${this.canvas.width} &times; ${this.canvas.height}</div>
-          <div class="image-layout ui-viewer-layout ${this.panel ? 'has-panel' : ''}">
+          <div class="image-layout ui-viewer-layout">
             ${this.panel ? html`
+              <div class="ui-viewer-panels">
               <aside class="ui-viewer-panel" aria-label=${this.panel === 'resize' ? t('editing-image-resize', 'Resize') : t('editing-image-crop', 'Crop')}
                 @keydown=${(event: KeyboardEvent) => {
                   if (event.key !== 'Escape') return;
@@ -388,7 +389,8 @@ export class ImageEditor extends LocalizedLitElement {
                     ${this.numberInput(t('editing-image-height', 'Height'), this.cropHeight, value => this.cropHeight = value)}
                     <button type="button" class="ui-control" ?disabled=${this.busy} @click=${this.crop}>${t('editing-image-apply-crop', 'Apply crop')}</button>
                   </fieldset>`}
-              </aside>` : nothing}
+              </aside>
+              </div>` : nothing}
             <div class="ui-viewer-content"><div class="canvas">${this.canvas}</div></div>
           </div>
         ` : nothing}

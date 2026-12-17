@@ -34,17 +34,16 @@ function canvasToBlob(canvas: HTMLCanvasElement): Promise<Blob> {
 export class PsdViewer extends LocalizedLitElement {
   static styles = css`
     :host { display: block; color: var(--text, #222); }
-    .layout { display: grid; grid-template-columns: minmax(0, 1fr) 260px; min-height: 400px; }
+    .layout { min-height: 400px; }
     .preview { display: grid; place-items: center; padding: 1rem; overflow: auto; background-color: #c8c8c8; background-image: linear-gradient(45deg, #aaa 25%, transparent 25%), linear-gradient(-45deg, #aaa 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #aaa 75%), linear-gradient(-45deg, transparent 75%, #aaa 75%); background-size: 20px 20px; background-position: 0 0, 0 10px, 10px -10px, -10px 0; }
     .preview img { display: block; max-width: 100%; max-height: 75vh; object-fit: contain; box-shadow: 0 2px 12px rgb(0 0 0 / 30%); }
-    .sidebar { border-left: 1px solid var(--border, #ddd); background: var(--surface, #fff); overflow: auto; max-height: 80vh; }
+    .sidebar { width: 260px; border-left: 1px solid var(--border, #ddd); background: var(--surface, #fff); overflow: auto; }
     .metadata { padding: 0.75rem; border-bottom: 1px solid var(--border, #ddd); font-size: 0.875rem; color: var(--text-secondary, #666); }
     h2 { margin: 0; padding: 0.75rem; font-size: 1rem; border-bottom: 1px solid var(--border, #ddd); }
     .layer { padding: 0.45rem 0.75rem; border-bottom: 1px solid var(--border, #eee); font-size: 0.875rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .layer.hidden { color: var(--text-secondary, #777); opacity: 0.65; }
     .status { display: grid; place-items: center; min-height: 300px; padding: 2rem; color: var(--text-secondary, #666); }
     .error { color: var(--error, #dc2626); }
-    @media (max-width: 720px) { .layout { grid-template-columns: 1fr; } .layout > .sidebar { position: static; max-height: 300px; } }
   `;
 
   @property({ attribute: false }) file: File | null = null;
@@ -99,13 +98,15 @@ export class PsdViewer extends LocalizedLitElement {
     if (this.error) return html`<div class="status error">${t('failed-to-load', 'Failed to load file')}: ${this.error}</div>`;
 
     return html`
-      <div class="layout">
+      <div class="layout ui-viewer-layout">
         <div class="preview"><img src=${this.previewUrl ?? ''} alt=${this.file?.name ?? 'PSD preview'}></div>
+        <div class="ui-viewer-panels ui-viewer-panels-end">
         <aside class="sidebar ui-sticky-panel">
           <div class="metadata">${this.width} × ${this.height} px · ${this.layers.length} ${t('layers', 'layers')}</div>
           <h2 class="ui-panel-header">${t('layers', 'Layers')}</h2>
           ${this.layers.map(layer => html`<div class="layer ${layer.hidden ? 'hidden' : ''}" style=${`padding-left: ${0.75 + layer.depth * 1.1}rem`} title=${layer.name}>${layer.hidden ? '○' : '●'} ${layer.name}</div>`)}
         </aside>
+        </div>
       </div>
     `;
   }

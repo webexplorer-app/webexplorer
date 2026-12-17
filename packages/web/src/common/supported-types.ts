@@ -31,12 +31,12 @@ export interface SupportedFileType {
  */
 export const SUPPORTED_FILE_TYPES: SupportedFileType[] = [
   {
-    id: 'flow',
-    nameKey: 'flow-file',
-    defaultName: 'Flow Workflow',
-    extensions: ['flow'],
-    mimeTypes: ['application/vnd.webexplorer.flow'],
-    viewer: 'flow-viewer',
+    id: 'plan',
+    nameKey: 'plan-file',
+    defaultName: 'AI Plan',
+    extensions: ['plan'],
+    mimeTypes: ['application/vnd.webexplorer.plan'],
+    viewer: 'plan-viewer',
     lazyLoad: true,
     category: 'code',
   },

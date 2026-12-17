@@ -354,7 +354,9 @@ test.describe('Unified component styling', () => {
         await expect(page.locator('markdown-viewer .source-container')).toBeVisible();
         const paneBounds = await panel.boundingBox();
         const sourceBounds = await page.locator('markdown-viewer .ui-viewer-content').boundingBox();
-        expect(paneBounds!.x + paneBounds!.width).toBeLessThanOrEqual(sourceBounds!.x);
+        expect(paneBounds!.x).toBeGreaterThan(sourceBounds!.x);
+        expect(paneBounds!.x + paneBounds!.width).toBeLessThan(sourceBounds!.x + sourceBounds!.width);
+        expect(sourceBounds!.width).toBe(width);
         expect(sourceBounds!.width).toBeGreaterThan(0);
         expect(sourceBounds!.x + sourceBounds!.width).toBeLessThanOrEqual(width);
         await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -424,7 +426,8 @@ test.describe('File Opening - Documents', () => {
         const main = page.locator('pdf-viewer .pdf-main');
         const editorBounds = await page.locator('pdf-viewer pdf-editor').boundingBox();
         const mainBounds = await main.boundingBox();
-        expect(editorBounds!.x + editorBounds!.width).toBeLessThanOrEqual(mainBounds!.x);
+        expect(editorBounds!.x).toBeGreaterThan(mainBounds!.x);
+        expect(editorBounds!.x + editorBounds!.width).toBeLessThan(mainBounds!.x + mainBounds!.width);
         expect(mainBounds!.width).toBeGreaterThan(0);
         await expect(page.locator('pdf-viewer .pdf-sidebar')).toBeHidden();
         await openToolbarMenu(toolbar, 'Tools');
@@ -462,7 +465,7 @@ test.describe('File Opening - Documents', () => {
       await toolbar.getByRole('button', { name: 'Annotation', exact: true }).click();
       await panel.getByRole('button', { name: 'Pencil', exact: true }).click();
       const canvas = await page.locator('pdf-viewer pdf-pages canvas').first().boundingBox();
-      const x = canvas!.x + canvas!.width / 4;
+      const x = Math.min(canvas!.x + canvas!.width * 0.75, page.viewportSize()!.width - 60);
       const y = canvas!.y + canvas!.height / 4;
       await page.mouse.move(x, y);
       await page.mouse.down();
@@ -603,7 +606,7 @@ test.describe('File Opening - Documents', () => {
     }
   });
 
-  test('PDF sidebar only occupies space while a sidebar panel is selected', async ({ page }) => {
+  test('PDF sidebar floats without resizing pages when tools are toggled', async ({ page }) => {
     await openFile(page, 'test.pdf');
     await expectViewerLoaded(page, 'pdf-viewer');
     const viewer = page.locator('pdf-viewer');
@@ -618,11 +621,12 @@ test.describe('File Opening - Documents', () => {
     await expectPanelBoundary(sidebar, false);
     await expectPanelSpacing(sidebar, toolbar);
     await expect(viewer.locator('pdf-thumbnails .pdf__thumbnails__panel')).toBeVisible();
-    expect((await main.boundingBox())!.width).toBeLessThan(fullWidth);
+    expect((await main.boundingBox())!.width).toBe(fullWidth);
 
     const bookmarks = toolbar.getByRole('button', { name: 'Bookmarks', exact: true });
     await bookmarks.click();
     await expect(sidebar).toBeVisible();
+    expect((await main.boundingBox())!.width).toBe(fullWidth);
     await expect(viewer.locator('pdf-thumbnails .pdf__thumbnails__panel')).toBeHidden();
     await expect(viewer.locator('pdf-bookmarks .pdf__bookmarks__panel')).toBeVisible();
 
@@ -931,6 +935,17 @@ test.describe('File Opening - Data', () => {
   test('opens SQLite database file', async ({ page }) => {
     await openFile(page, 'test.db');
     await expectViewerLoaded(page, 'sqlite-viewer');
+    const viewer = page.locator('sqlite-viewer');
+    await expect(viewer.locator('table')).toBeVisible();
+    for (const width of [1280, 375]) {
+      await page.setViewportSize({ width, height: 812 });
+      const content = (await viewer.locator('.data-view').boundingBox())!;
+      const panel = (await viewer.locator('.table-list').boundingBox())!;
+      expect(content.width).toBe(width);
+      expect(panel.x).toBeGreaterThan(content.x);
+      expect(panel.x + panel.width).toBeLessThan(content.x + content.width);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    }
   });
 });
 

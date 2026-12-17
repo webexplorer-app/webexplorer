@@ -287,7 +287,8 @@ export class PowerPointViewer extends LocalizedLitElement {
           `,
         })}
         
-        <div class="slide-container">
+        <div class="slide-container ui-viewer-layout">
+          <div class="ui-viewer-panels">
           <div class="slide-list ui-sticky-panel">
             ${this.slides.map((s, i) => html`
               <div 
@@ -298,6 +299,7 @@ export class PowerPointViewer extends LocalizedLitElement {
                 <div class="slide-title">${s.title}</div>
               </div>
             `)}
+          </div>
           </div>
           
           <div class="slide-content">

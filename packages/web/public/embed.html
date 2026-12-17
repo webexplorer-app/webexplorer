@@ -203,7 +203,7 @@
     editing: {
       defaultEnabled: false,
       viewers: {
-        flow: ['source', 'flow-visual'],
+        plan: ['source', 'plan-visual'],
         image: ['source', 'rotate', 'flip', 'resize', 'crop'],
         pdf: ['annotation', 'form', 'extract', 'stamp']
         // Other viewer IDs and feature lists are included in the actual message.
@@ -317,7 +317,7 @@ iframe.contentWindow.postMessage({
   editing: {
     enabled: true,
     viewers: {
-      flow: ['source', 'flow-visual'],
+      plan: ['source', 'plan-visual'],
       tree: ['json'],
       image: ['resize', 'crop'],
       pdf: ['annotation', 'form']
@@ -332,7 +332,7 @@ iframe.contentWindow.postMessage({
           are advertised in <code>ready.capabilities.editing.viewers</code>. Unknown IDs,
           inappropriate features, duplicates, and malformed values reject the whole configuration.</li>
         <li>Features: <code>source</code> (UTF-8 sources or WAT), <code>json</code> (JSON fields),
-          <code>notebook</code> (notebook cells), <code>flow-visual</code> (structured Flow graph),
+          <code>notebook</code> (notebook cells), <code>plan-visual</code> (structured Plan graph),
           <code>cells</code> (CSV/XLSX/SQLite), <code>bytes</code> (hex/binary),
           image <code>rotate</code>/<code>flip</code>/<code>resize</code>/<code>crop</code>,
           WAV <code>trim</code>, PDF <code>annotation</code>/<code>form</code>/<code>extract</code>/<code>stamp</code>.</li>
@@ -352,9 +352,9 @@ iframe.contentWindow.postMessage({
       <h3>Viewer &rarr; host: <code>editing-capabilities</code></h3>
       <pre><code>{
   protocol: 'webexplorer', version: 1, type: 'editing-capabilities',
-  fileRequestId: 'file-1', viewer: 'flow',
-  supported: ['source', 'flow-visual'],
-  enabled: ['flow-visual']
+  fileRequestId: 'file-1', viewer: 'plan',
+  supported: ['source', 'plan-visual'],
+  enabled: ['plan-visual']
 }</code></pre>
       <p>Sent after viewer selection or editing policy changes for the current file.
         <code>supported</code> describes format-dependent features; <code>enabled</code> applies
@@ -368,7 +368,7 @@ iframe.contentWindow.postMessage({
   protocol: 'webexplorer', version: 1, type: 'save-request',
   requestId: 'unique-save-id',
   fileRequestId: 'file-1',
-  viewer: 'flow',
+  viewer: 'plan',
   revision: 4,
   file: editedFile // Structured-cloned File, not JSON or a transfer-list item.
 }</code></pre>
@@ -446,8 +446,8 @@ iframe.contentWindow.postMessage({
           the last host save or original input. This also works for read-only files.
           A snapshot does not save, download, clear dirty state, consume undo, change focus,
           or trigger a <code>save-request</code>.</li>
-        <li>Sources include current UTF-8 text even if JSON/XML/Flow is temporarily invalid.
-          WAT is compiled to WASM; invalid WAT fails explicitly. Notebook/JSON/Flow visual
+        <li>Sources include current UTF-8 text even if JSON/XML/Plan is temporarily invalid.
+          WAT is compiled to WASM; invalid WAT fails explicitly. Notebook/JSON/Plan visual
           edits are included once applied to their shared source. Unapplied property fields,
           resize/crop settings and trim ranges are not edits until Apply is pressed.</li>
         <li>Focused pending table/byte cells are included without requiring blur or adding
@@ -471,7 +471,7 @@ iframe.contentWindow.postMessage({
   protocol: 'webexplorer', version: 1, type: 'update-file-result',
   requestId: 'ai-update-1', fileRequestId: 'file-1', ok: true,
   revision: 5, dirty: false,
-  file: { name: 'workflow.flow', size: 120, type: 'text/plain' }
+  file: { name: 'workflow.plan', size: 120, type: 'text/plain' }
 }</code></pre>
       <ul>
         <li><code>fileRequestId</code> must match the current accepted open-file request.
@@ -569,7 +569,7 @@ async function editWithAI(editFile) {
         format; it is not restricted to individual cells, nodes, annotations, or image tools.</p>
       <pre><code>{
   protocol: 'webexplorer', version: 1, type: 'configure', requestId: 'host-editing',
-  editing: { enabled: true, hostEdits: true, viewers: { flow: ['source', 'flow-visual'] } }
+  editing: { enabled: true, hostEdits: true, viewers: { plan: ['source', 'plan-visual'] } }
 }</code></pre>
       <p>Every accepted <code>open-file</code> now returns a fresh opaque
         <code>sessionId</code>, even if a host reuses its open request ID. The token is also
@@ -599,7 +599,7 @@ async function editWithAI(editFile) {
           before applying it. Concurrent local edits cause <code>revision-conflict</code>.
           Rejected candidates do not replace the draft or consume its undo history.</li>
         <li>A changed source is one isolated CodeMirror transaction, including structured
-          JSON/notebook/Flow views. Invalid source syntax is retained for repair; normal
+          JSON/notebook/Plan views. Invalid source syntax is retained for repair; normal
           validation still runs before save. A byte-identical source replacement can remain
           clean, just like typing the original text; use save-file to persist a clean import.
           WASM payloads are compiled binary modules, not WAT text.</li>
@@ -645,7 +645,7 @@ async function editWithAI(editFile) {
       <p>canApply/canSave indicate permission and operational availability, not guaranteed
         validity or persistence. ready means the selected viewer is available; an editor
         can initialize lazily on the first action. PDF reports document-open readiness/errors;
-        initialized Flow and JSON-family source editors report validation diagnostics.
+        initialized Plan and JSON-family source editors report validation diagnostics.
         Other renderers report <code>not-reported</code>: the protocol does not falsely
         certify their parsing or pixel-render completion. An error message describes the
         current editor failure; invalid draft syntax can coexist with phase ready.</p>

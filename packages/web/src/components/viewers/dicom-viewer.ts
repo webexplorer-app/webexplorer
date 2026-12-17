@@ -43,7 +43,7 @@ function displayValue(value: string | undefined): string {
 export class DicomViewer extends LocalizedLitElement {
   static styles = css`
     :host { display: block; color: var(--text, #222); }
-    .layout { display: grid; grid-template-columns: minmax(0, 1fr) 300px; min-height: 520px; background: #111; }
+    .layout { min-height: 520px; background: #111; }
     .main { display: flex; min-width: 0; flex-direction: column; }
     .toolbar input { width: 90px; }
     button { display: inline-grid; place-items: center; min-width: 2rem; height: 2rem; padding: 0 0.55rem; border: 1px solid #666; border-radius: 4px; background: #333; color: #fff; cursor: pointer; }
@@ -51,7 +51,7 @@ export class DicomViewer extends LocalizedLitElement {
     button:disabled { opacity: 0.45; cursor: default; }
     .canvas-wrap { display: grid; flex: 1; place-items: center; min-height: 420px; overflow: auto; padding: 1rem; }
     canvas { display: block; max-width: 100%; max-height: 75vh; background: #000; image-rendering: pixelated; }
-    .sidebar { max-height: 80vh; overflow: auto; border-left: 1px solid var(--border, #ddd); background: var(--surface, #fff); }
+    .sidebar { width: 300px; overflow: auto; border-left: 1px solid var(--border, #ddd); background: var(--surface, #fff); }
     .sidebar h2 { margin: 0; padding: 0.8rem; border-bottom: 1px solid var(--border, #ddd); font-size: 1rem; }
     dl { margin: 0; }
     .metadata { padding: 0.6rem 0.8rem; border-bottom: 1px solid var(--border, #eee); }
@@ -59,7 +59,7 @@ export class DicomViewer extends LocalizedLitElement {
     dd { margin: 0.15rem 0 0; overflow-wrap: anywhere; font-size: 0.875rem; }
     .status { display: grid; min-height: 320px; place-items: center; padding: 2rem; text-align: center; color: var(--text-secondary, #666); }
     .error { color: var(--error, #dc2626); }
-    @media (max-width: 760px) { .layout { grid-template-columns: 1fr; } .layout > .sidebar { position: static; max-height: 320px; } .canvas-wrap { min-height: 300px; } }
+    @media (max-width: 760px) { .canvas-wrap { min-height: 300px; } }
   `;
 
   @property({ attribute: false }) file: File | null = null;
@@ -221,7 +221,7 @@ export class DicomViewer extends LocalizedLitElement {
     if (!this.image) return html`<div class="status">${t('no-image', 'No image')}</div>`;
 
     return html`
-      <div class="layout">
+      <div class="layout ui-viewer-layout">
         <section class="main">
           ${viewerToolbar({
             navigation: this.image.frames > 1 ? html`
@@ -237,10 +237,12 @@ export class DicomViewer extends LocalizedLitElement {
           })}
           <div class="canvas-wrap"><canvas aria-label=${t('dicom-image', 'DICOM image')}></canvas></div>
         </section>
+        <div class="ui-viewer-panels ui-viewer-panels-end">
         <aside class="sidebar ui-sticky-panel">
           <h2 class="ui-panel-header">${t('dicom-metadata', 'DICOM metadata')}</h2>
           <dl>${this.metadata.map(item => html`<div class="metadata"><dt>${item.label}</dt><dd>${item.value}</dd></div>`)}</dl>
         </aside>
+        </div>
       </div>
     `;
   }

@@ -24,7 +24,7 @@ export const EDITING_FEATURES_BY_VIEWER = {
   wasm: ['source', 'json'],
   email: ['source'],
   three: ['source', 'json'],
-  flow: ['source', 'flow-visual'],
+  plan: ['source', 'plan-visual'],
   image: ['source', 'rotate', 'flip', 'resize', 'crop'],
   csv: ['cells'],
   excel: ['cells'],

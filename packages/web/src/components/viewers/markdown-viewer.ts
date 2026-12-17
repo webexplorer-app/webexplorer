@@ -37,12 +37,6 @@ export class MarkdownViewer extends LocalizedLitElement {
       flex: 1;
     }
 
-    .markdown-layout.has-panel {
-      --panel-space: max(0px, calc(100dvh - var(--viewer-toolbar-top, 0px) - var(--viewer-toolbar-height, 0px)));
-      height: min(75vh, var(--panel-space));
-      min-height: min(320px, 75vh, var(--panel-space));
-    }
-    .markdown-layout > .ui-viewer-panel { max-height: max(0px, calc(100% - 2 * var(--ui-gap, 0.5rem))); }
     .ui-viewer-panel .markdown-container {
       padding: 1rem;
       border: none;
@@ -235,8 +229,9 @@ export class MarkdownViewer extends LocalizedLitElement {
           tools: this.viewMode === 'source' ? toolbarButton(t('toolbar-preview-panel', 'Preview panel'), this.togglePreview,
             { pressed: this.showPreviewPanel }) : nothing,
         })}
-        <div class="markdown-layout ui-viewer-layout ${this.showPreviewPanel ? 'has-panel' : ''}">
+        <div class="markdown-layout ui-viewer-layout">
           ${this.showPreviewPanel ? html`
+            <div class="ui-viewer-panels">
             <aside class="ui-viewer-panel" aria-label=${t('preview', 'Preview')}
               @keydown=${(event: KeyboardEvent) => {
                 if (event.key !== 'Escape') return;
@@ -250,7 +245,8 @@ export class MarkdownViewer extends LocalizedLitElement {
                   @click=${this.closePreview}>X</button>
               </div>
               <div class="markdown-container" .innerHTML=${this.htmlContent}></div>
-            </aside>` : nothing}
+            </aside>
+            </div>` : nothing}
           <div class="ui-viewer-content">
             ${this.viewMode === 'source'
               ? html`<div class="source-container">${this.sourceText}</div>`

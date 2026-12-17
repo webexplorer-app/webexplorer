@@ -59,12 +59,12 @@ and PDF retains its library-managed toolbar.
 
 Toolbar buttons that reveal tools or information should toggle a non-modal side
 panel, with `aria-pressed` reflecting the active tool, like PDF's metadata/search
-panels. Keep the document usable beside the panel. Use `ui-viewer-layout`,
-`ui-viewer-panel`, `ui-viewer-panel-header`, and `ui-viewer-content` for shared
+panels. Keep the document usable underneath the panel. Use `ui-viewer-layout`,
+`ui-viewer-panels`, `ui-viewer-panel`, `ui-viewer-panel-header`, and `ui-viewer-content` for shared
 panel layout and theme tokens. Compact Tools/Actions dropdowns remain menus;
 Preview/source dropdowns remain document mode switches. Reserve dialogs for
 confirmation and modal workflows such as Save As and Print, not ordinary previews.
-Markdown's Preview panel shows beside its source; PDF's annotation, form,
+Markdown's Preview panel floats over its source; PDF's annotation, form,
 extraction and stamp controls also occupy a side panel, not a second top bar.
 
 Place contextual tools/edit groups, navigation/view controls and file information
@@ -79,9 +79,13 @@ document scroll containers so menus remain unclipped; PDF keeps its existing
 viewport layout and internal page scrolling.
 Side panels use `ui-viewer-panel` (or `ui-sticky-panel` for existing navigation
 panels) to stick below the measured header and toolbar, with viewport-bounded
-internal scrolling. Flow's collapsed pane rails stay accessible too. Panels
-that stack above/below the document on narrow screens retain normal positioning
-so they cannot cover the canvas.
+internal scrolling. Place them inside an absolutely positioned `ui-viewer-panels`
+layer within `ui-viewer-layout`, using `ui-viewer-panels-end` for right-aligned
+panels. The layer passes pointer events through to the document outside panels.
+Panels float above the full-width canvas, including on narrow screens, so toggling
+them cannot resize content or change fitted zoom. Plan's collapsed pane rails stay
+accessible too, with zoom controls clear above both panels. PDF retains sibling
+panels with absolute positioning to preserve its native keyboard shortcuts.
 Shared side panels and collapsed rails have a complete `--border-strong` outline,
 `--ui-radius` corners, and a subtle `--shadow-sm` elevation in both themes.
 They reserve `--ui-gap` (8px by default) below the toolbar and above the viewport
@@ -212,21 +216,27 @@ Inputs are limited to 5 MiB, with no truncation; Save As preserves the original
 length, filename, MIME type and every unmodified byte. Empty files have no writable
 cells. Byte editing loads independently of workbook/database editing libraries.
 
-## Flow workflow files
+## AI planning files
 
-Open `.flow` files as structured workflow diagrams, exact source text, or
-versioned compiled JSON plans. Flow v1 supports serial and parallel composition,
-expressions, if/else, bounded for/while loops, retries, timeouts, error handlers
-and reusable workflows. Editing defaults to **Visual editor**; **Edit source**
-(CodeMirror) remains available in the mode dropdown. Both share one draft and
-undo history. The left node palette supports drag-and-drop or click/keyboard
-insertion into the center canvas; selected-node properties appear on the right.
-The panes stack on narrow screens. Visual nodes open property side panels and support
-adding/removing/reordering steps and parallel branches. Edits validate the plan
-before acceptance and before Save As or Exit.
-No workflows, AI tools or expressions are executed. See the
-[Flow language and plan specification](./docs/flow.md) and
-[complete example](./e2e/fixtures/test.flow).
+Open `.plan` files as structural diagrams backed by a small Markdown subset:
+a goal heading, numbered lists for ordered steps, bullet lists for no required
+order, nested lists for subtasks, and blockquotes for notes. Choices and repetition
+are described in ordinary prose, with no special keywords or saved IDs.
+Recipients can add preferences and annotations without JSON or programming rules.
+The viewer and diagram editor share an X6 canvas with Dagre auto-layout,
+pan/zoom, keyboard navigation, and Fit diagram. Its styles are adopted inside
+each component's shadow root; Markdown remains the source of truth.
+Editing defaults to **Arrange steps**, with **What to do** and **Notes and extra
+guidance** fields. **Write plan** is available for typing the outline; both views
+share one draft and undo history. Add, remove, reorder, or drag steps into the
+diagram, add subtasks, and choose each group's list order. Side panels float above the canvas on all screen sizes. Controls, diagrams, and diagnostics
+are localized without changing the saved document.
+Edits validate before acceptance and before Save As or Exit. Nothing is executed;
+there are no expressions, variables, tool calls, or execution policies.
+This replaces Flow and the earlier code-like Plan proposal without silently
+converting or discarding their data. See the
+[Plan format specification](./docs/plan.md) and
+[complete example](./e2e/fixtures/test.plan).
 
 ## Static image editing
 
@@ -234,7 +244,7 @@ PNG and JPEG expose **Edit** with rotate left/right (90 degrees), horizontal
 and vertical flips, explicit Resize/Crop, Undo/Redo, confirmed Discard changes,
 Exit and Save As. Crop coordinates refer to the current transformed
 image. **Resize** and **Crop** toolbar buttons open one side panel at a time,
-beside the image. Close it with the active button, **Close panel**, or Escape.
+over the image without resizing it. Close it with the active button, **Close panel**, or Escape.
 Parameter changes take effect only when **Apply** is pressed.
 The shared navigation/unload guard protects applied, unsaved edits.
 
@@ -434,7 +444,7 @@ iframe.contentWindow.postMessage({
   protocol: 'webexplorer', version: 1, type: 'configure', requestId: 'editing-1',
   editing: {
     enabled: true,
-    viewers: { flow: ['source', 'flow-visual'], image: ['resize', 'crop'], pdf: ['annotation', 'form'] },
+    viewers: { plan: ['source', 'plan-visual'], image: ['resize', 'crop'], pdf: ['annotation', 'form'] },
   },
 }, viewerOrigin);
 ```

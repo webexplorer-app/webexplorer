@@ -47,6 +47,18 @@ const OPEN_SOURCE_PROJECTS: OpenSourceProject[] = [
 
   // Media & Graphics
   {
+    name: 'AntV X6',
+    description: 'Interactive diagram canvas',
+    url: 'https://x6.antv.antgroup.com',
+    category: 'media',
+  },
+  {
+    name: 'Dagre',
+    description: 'Automatic directed graph layout',
+    url: 'https://github.com/dagrejs/dagre',
+    category: 'media',
+  },
+  {
     name: 'Three.js',
     description: '3D library for WebGL',
     url: 'https://threejs.org',

@@ -94,6 +94,8 @@ for (const dark of [false, true]) {
     await expect(session.getByRole('complementary')).toHaveCount(0);
     for (const width of [1280, 375]) {
       await page.setViewportSize({ width, height: 812 });
+      const originalCanvas = await session.locator('canvas').boundingBox();
+      const originalContent = await session.locator('.ui-viewer-content').boundingBox();
         await expectFlushToolbar(page, toolbar);
       await openImageTool(session, 'Resize');
       const resize = session.getByRole('complementary', { name: 'Resize', exact: true });
@@ -134,7 +136,10 @@ for (const dark of [false, true]) {
       await expect(cropButton).toHaveAttribute('aria-pressed', 'true');
       const panelBounds = (await crop.boundingBox())!;
       const contentBounds = (await session.locator('.ui-viewer-content').boundingBox())!;
-      expect(panelBounds.x + panelBounds.width).toBeLessThanOrEqual(contentBounds.x + 1);
+      expect(panelBounds.x).toBeGreaterThan(contentBounds.x);
+      expect(panelBounds.x + panelBounds.width).toBeLessThan(contentBounds.x + contentBounds.width);
+      expect(await session.locator('.ui-viewer-content').boundingBox()).toEqual(originalContent);
+      expect(await session.locator('canvas').boundingBox()).toEqual(originalCanvas);
       expect(panelBounds.y - contentBounds.y).toBeCloseTo(8, 0);
       expect(panelBounds.y + panelBounds.height).toBeLessThanOrEqual(805);
       expect(contentBounds.width).toBeGreaterThan(0);

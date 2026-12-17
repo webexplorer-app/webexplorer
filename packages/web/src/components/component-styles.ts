@@ -230,14 +230,28 @@ export const toolbarStyles = css`
 
 export const panelStyles = css`
   .ui-viewer-layout {
-    display: flex;
-    align-items: stretch;
+    position: relative;
+    display: block;
     min-width: 0;
     min-height: 0;
   }
   .ui-viewer-content { flex: 1 1 0; min-width: 0; min-height: 0; overflow: auto; }
+  .ui-viewer-panels {
+    position: absolute;
+    inset: var(--viewer-panel-offset, 0px) 0 0;
+    z-index: 2;
+    display: flex;
+    align-items: flex-start;
+    pointer-events: none;
+  }
+  .ui-viewer-panels > :is(.ui-viewer-panel, .ui-sticky-panel) {
+    pointer-events: auto;
+    margin-inline: var(--ui-gap, 0.5rem);
+    max-width: calc(50% - 2 * var(--ui-gap, 0.5rem));
+  }
+  .ui-viewer-panels-end { justify-content: flex-end; }
   .ui-viewer-panel, .ui-sticky-panel {
-    --viewer-panel-top: calc(var(--viewer-toolbar-top, 0px) + var(--viewer-toolbar-height, 0px) + var(--ui-gap, 0.5rem));
+    --viewer-panel-top: calc(var(--viewer-toolbar-top, 0px) + var(--viewer-toolbar-height, 0px) + var(--viewer-panel-offset, 0px) + var(--ui-gap, 0.5rem));
     box-sizing: border-box;
     position: sticky;
     top: var(--viewer-panel-top);
