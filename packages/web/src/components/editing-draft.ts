@@ -1,4 +1,7 @@
 import type { ReactiveController, ReactiveControllerHost } from 'lit';
+import type { EditingFeature } from '../common/editing-features';
+
+export type EditingState = { active: false; mode: null } | { active: true; mode: EditingFeature | null };
 
 interface DraftState {
   file: File | null;
@@ -7,6 +10,7 @@ interface DraftState {
   busy: boolean;
   error?: string;
   initialized?: boolean;
+  editing: EditingState;
   render?: { status: 'ready' | 'error' | 'initializing' | 'not-reported'; message?: string };
 }
 
@@ -54,7 +58,7 @@ export class EditingDraftController implements ReactiveController {
         bubbles: true, composed: true, detail: { file: state.file },
       }));
     }
-    const status = JSON.stringify([state.file?.name, state.busy, state.initialized, state.error, state.render]);
+    const status = JSON.stringify([state.file?.name, state.busy, state.initialized, state.error, state.render, state.editing]);
     if (status !== this.previousStatus) {
       this.previousStatus = status;
       this.host.dispatchEvent(new CustomEvent('editing-draft-status', {

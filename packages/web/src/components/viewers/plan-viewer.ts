@@ -1,18 +1,17 @@
 import { css, html, nothing } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 import { LocalizedLitElement } from '../localized-element';
-import { toolbarButton, toolbarSelect, viewerToolbar } from '../viewer-toolbar';
+import { toolbarSelect, viewerToolbar } from '../viewer-toolbar';
+import { planDiagramControls, planDiagramControlsStyles } from '../plan-diagram-controls';
 import { getCurrentLocale, t } from '../../common/Localization';
 import { localizedPlanDiagramLabels, planErrorMessage } from '../../common/plan-localization';
 import { compilePlan, MAX_PLAN_BYTES, type CompiledPlan } from '../../common/plan';
 import type { PlanCanvas } from '../plan-canvas';
 
-const MIN_ZOOM = 0.25;
-const MAX_ZOOM = 4;
-
 @customElement('plan-viewer')
 export class PlanViewer extends LocalizedLitElement {
   static styles = css`
+    ${planDiagramControlsStyles}
     :host { display: block; min-width: 0; }
     [hidden] { display: none !important; }
     .status, .error { padding: 1rem; overflow-wrap: anywhere; }
@@ -21,7 +20,6 @@ export class PlanViewer extends LocalizedLitElement {
     .diagram-frame { height: max(300px, calc(100dvh - var(--viewer-toolbar-top, 0px) - var(--viewer-toolbar-height, 0px))); min-width: 0; }
     .diagram { width: 100%; height: 100%; }
     .diagram:focus-visible { outline: 2px solid var(--accent, #0066cc); outline-offset: -2px; }
-    .zoom-level { min-width: 4ch; text-align: center; font-variant-numeric: tabular-nums; }
   `;
 
   @property({ attribute: false }) file: File | null = null;
@@ -56,18 +54,6 @@ export class PlanViewer extends LocalizedLitElement {
     this.locale = getCurrentLocale();
     if (changed.has('file')) void this.load();
     else if (changed.has('darkMode') || changed.has('plan') || changed.has('mode') || localeChanged) void this.draw();
-  }
-
-  private zoomDiagram(factor: number) {
-    this.canvas?.zoomBy(factor);
-  }
-
-  private fitDiagram() {
-    this.canvas?.fit();
-  }
-
-  private resetDiagram() {
-    this.canvas?.reset();
   }
 
   private navigateDiagram(event: KeyboardEvent) {
@@ -137,21 +123,6 @@ export class PlanViewer extends LocalizedLitElement {
             { value: 'diagram', label: t('plan-diagram', 'Diagram') },
             { value: 'source', label: t('plan-source', 'Read plan') },
           ], mode => this.mode = mode)}
-          ${this.mode === 'diagram' ? html`
-            ${toolbarButton(t('zoom-in', 'Zoom in'), () => this.zoomDiagram(1.25), {
-              disabled: !this.diagramReady || this.zoom >= MAX_ZOOM, icon: html`+`,
-            })}
-            ${toolbarButton(t('zoom-out', 'Zoom out'), () => this.zoomDiagram(0.8), {
-              disabled: !this.diagramReady || this.zoom <= MIN_ZOOM, icon: html`-`,
-            })}
-            <output class="zoom-level" aria-live="polite" aria-atomic="true">${Math.round(this.zoom * 100)}%</output>
-            ${toolbarButton(t('reset', 'Reset'), () => this.resetDiagram(), {
-              disabled: !this.diagramReady,
-            })}
-            ${toolbarButton(t('plan-fit', 'Fit diagram'), () => this.fitDiagram(), {
-              disabled: !this.diagramReady,
-            })}
-          ` : nothing}
         `,
       })}
       ${this.loading ? html`<div class="status" role="status">${t('loading', 'Loading...')}</div>` : nothing}
@@ -165,6 +136,7 @@ export class PlanViewer extends LocalizedLitElement {
       ` : nothing}
       ${this.plan ? html`
         <div ?hidden=${this.mode !== 'diagram'}>
+        ${planDiagramControls(this.zoom, this.diagramReady, () => this.canvas)}
         ${this.diagramError ? html`<div class="error" role="alert">${this.diagramError}</div>` : nothing}
         ${!this.diagramReady && !this.diagramError ? html`<div class="status" role="status">${t('loading', 'Loading...')}</div>` : nothing}
         <div class="diagram-frame">

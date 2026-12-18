@@ -5,7 +5,7 @@ import {
   planEditorModel, planNodeFields, insertPlanNode, movePlanNode, removePlanNode,
   setPlanOrder, updatePlanNode, type PlanEditorModel,
 } from '../src/common/plan-editing';
-import { enterEditing, expectPanelBoundary, expectPanelSpacing, fileToolbar } from './editing-helpers';
+import { commitEditing, enterEditing, expectPanelBoundary, expectPanelSpacing, fileToolbar } from './editing-helpers';
 
 const wrap = (body: string) => `# Plan the task\n\n${body}\n`;
 const fixtureUrl = new URL('./fixtures/test.plan', import.meta.url);
@@ -116,6 +116,39 @@ async function selectNode(editor: Locator, id: string) {
   await editor.getByRole('combobox', { name: 'Choose a step', exact: true }).selectOption(id);
 }
 
+for (const width of [1280, 375]) {
+  test(`Plan diagram controls float at bottom center in read and edit modes at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 812 });
+    const { editor, session, toolbar } = await openEditor(page, wrap('1. Review'));
+    const placement = async (host: Locator) => {
+      const controls = host.getByRole('group', { name: 'Diagram', exact: true });
+      expect(await controls.getByRole('button').evaluateAll(buttons => buttons.map(button => button.getAttribute('aria-label'))))
+        .toEqual(['Zoom in', 'Zoom out', 'Reset', 'Fit diagram']);
+      const strip = (await controls.boundingBox())!;
+      const frame = (await host.locator('.diagram-frame').boundingBox())!;
+      const toolbarBounds = (await toolbar.boundingBox())!;
+      expect(strip.x + strip.width / 2).toBeCloseTo(width / 2, 0);
+      expect(strip.y + strip.height).toBeCloseTo(800, 0);
+      expect(strip.x).toBeGreaterThanOrEqual(8);
+      expect(strip.x + strip.width).toBeLessThanOrEqual(width - 8);
+      expect(frame.y).toBeCloseTo(toolbarBounds.y + toolbarBounds.height, 0);
+      expect(frame.y + frame.height).toBeCloseTo(812, 0);
+      await expect(controls).toHaveCSS('position', 'fixed');
+      await controls.getByRole('button', { name: 'Reset', exact: true }).click();
+      await controls.getByRole('button', { name: 'Zoom in', exact: true }).click();
+      await expect(controls.locator('output')).toHaveText('125%');
+      await controls.getByRole('button', { name: 'Fit diagram', exact: true }).click();
+      return { x: strip.x, y: strip.y, width: strip.width, height: strip.height };
+    };
+    const editingPlacement = await placement(editor);
+    await commitEditing(session);
+    const viewer = page.locator('plan-viewer');
+    await expect(viewer.locator('svg')).toBeVisible();
+    expect(await placement(viewer)).toEqual(editingPlacement);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  });
+}
+
 test('Recipients edit Markdown through the diagram, undo, save, and reopen without losing guidance', async ({ page }) => {
   const original = await readFile(fixtureUrl, 'utf8');
   const { session, editor, modes, toolbar } = await openEditor(page, original);
@@ -138,6 +171,7 @@ test('Recipients edit Markdown through the diagram, undo, save, and reopen witho
   expect(node(planEditorModel(source), 'step2_2').node.notes).toBe(custom);
   await modes.selectOption('plan');
   const pending = page.waitForEvent('download');
+  await toolbar.getByRole('button', { name: 'Commit', exact: true }).click();
   await toolbar.getByRole('button', { name: 'Save As', exact: true }).click();
   const saved = await readFile((await (await pending).path())!, 'utf8');
   expect(saved).toBe(source);
@@ -344,7 +378,7 @@ test('Markdown Plan source errors and viewer labels follow language changes with
   const { session, modes, toolbar } = await openEditor(page, original);
   await modes.selectOption('source');
   await session.getByRole('textbox', { name: 'Source editor', exact: true }).fill(wrap('-'));
-  await toolbar.getByRole('button', { name: 'Save As', exact: true }).click();
+  await toolbar.getByRole('button', { name: 'Commit', exact: true }).click();
   await expect(session.getByRole('alert')).toContainText('Describe what to do before continuing.');
   await page.evaluate(() => document.body.appendChild(document.createElement('locale-selector')));
   const language = page.locator('locale-selector select').first();
@@ -370,7 +404,7 @@ for (const dark of [false, true]) {
     await selectNode(editor, 'step1');
     const properties = editor.getByRole('complementary', { name: 'Step details', exact: true });
     await expectPanelBoundary(properties, dark);
-    await expectPanelSpacing(properties, toolbar, 48);
+    await expectPanelSpacing(properties, toolbar);
     await editor.getByRole('textbox', { name: 'What to do', exact: true }).fill('Unapplied note');
     await editor.getByRole('button', { name: 'Reset', exact: true }).click();
     await editor.getByRole('button', { name: 'Zoom in', exact: true }).click();

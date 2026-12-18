@@ -148,10 +148,10 @@ for (const size of ['small', 'wide'] as const) {
     const root = viewer.locator('.x6-node[data-cell-id="plan"] > rect');
     await expect(root).toBeVisible({ timeout: 15000 });
     const toolbar = page.locator('file-viewer').first().getByRole('toolbar').first();
-    const zoomIn = toolbar.getByRole('button', { name: 'Zoom in', exact: true });
-    const zoomOut = toolbar.getByRole('button', { name: 'Zoom out', exact: true });
-    const reset = toolbar.getByRole('button', { name: 'Reset', exact: true });
-    const percentage = toolbar.locator('.zoom-level');
+    const zoomIn = viewer.getByRole('button', { name: 'Zoom in', exact: true });
+    const zoomOut = viewer.getByRole('button', { name: 'Zoom out', exact: true });
+    const reset = viewer.getByRole('button', { name: 'Reset', exact: true });
+    const percentage = viewer.locator('.diagram-controls output');
     const mode = toolbar.getByRole('combobox');
     await reset.click();
     await expect(percentage).toHaveText('100%');
@@ -166,7 +166,7 @@ for (const size of ['small', 'wide'] as const) {
     expect((await dimensions()).height).toBeCloseTo(base.height * 1.25, 0);
     await mode.selectOption('source');
     expect(await viewer.locator('.source').textContent()).toBe(source);
-    await expect(zoomIn).toHaveCount(0);
+    await expect(zoomIn).toBeHidden();
     await mode.selectOption('diagram');
     await expect(percentage).toHaveText('125%');
     await expect.poll(() => root.evaluate(element => element.getBoundingClientRect().width)).toBeCloseTo(base.width * 1.25, 0);
@@ -191,11 +191,11 @@ for (const size of ['small', 'wide'] as const) {
     await zoomIn.click();
     await page.evaluate(() => document.body.appendChild(document.createElement('locale-selector')));
     await page.locator('locale-selector select').first().selectOption('zh-CN');
-    await expect(toolbar.getByRole('button', { name: '放大', exact: true })).toBeVisible();
-    await expect(toolbar.getByRole('button', { name: '缩小', exact: true })).toBeVisible();
+    await expect(viewer.getByRole('button', { name: '放大', exact: true })).toBeVisible();
+    await expect(viewer.getByRole('button', { name: '缩小', exact: true })).toBeVisible();
     await expect(percentage).toHaveText('125%');
     await expect.poll(() => root.evaluate(element => element.getBoundingClientRect().width)).toBeCloseTo(base.width * 1.25, 0);
-    await expect(toolbar.getByRole('button', { name: '适应画布', exact: true })).toBeVisible();
+    await expect(viewer.getByRole('button', { name: '适应画布', exact: true })).toBeVisible();
     await mode.selectOption('source');
     expect(await viewer.locator('.source').textContent()).toBe(source);
   });
@@ -241,7 +241,7 @@ test('X6 Plan canvas pans and zooms without changing steps, and fits the automat
   await canvas.dispatchEvent('wheel', { deltaY: -120, ctrlKey: true, clientX: bounds.x + 200, clientY: bounds.y + 200 });
   await expect.poll(async () => (await position()).scale).toBeGreaterThan(beforeWheel.scale);
   const wheel = await position();
-  await expect(toolbar.locator('.zoom-level')).toHaveText(`${Math.round(wheel.scale * 100)}%`);
+  await expect(viewer.locator('.diagram-controls output')).toHaveText(`${Math.round(wheel.scale * 100)}%`);
   const mode = toolbar.getByRole('combobox', { name: 'View mode', exact: true });
   await mode.selectOption('source');
   expect(await viewer.locator('.source').textContent()).toBe(source);
@@ -273,7 +273,7 @@ test('X6 Plan canvas renders all 400 allowed nodes without changing list order',
     })));
   expect(steps.map(step => step.id)).toEqual(Array.from({ length: 399 }, (_, index) => `step${index + 1}`));
   expect(steps.every((step, index) => index === 0 || step.x > steps[index - 1].x)).toBe(true);
-  await expect(fileToolbar(page).getByRole('button', { name: 'Zoom in', exact: true })).toBeEnabled();
+  await expect(viewer.getByRole('button', { name: 'Zoom in', exact: true })).toBeEnabled();
   await expect(viewer.getByRole('alert')).toHaveCount(0);
 });
 
@@ -283,7 +283,7 @@ test('X6 loading errors are visible while the original Plan remains readable', a
   const viewer = await openPlan(page, source);
   await expect(viewer.getByRole('alert')).toBeVisible({ timeout: 15000 });
   const toolbar = fileToolbar(page);
-  await expect(toolbar.getByRole('button', { name: 'Zoom in', exact: true })).toBeDisabled();
+  await expect(viewer.getByRole('button', { name: 'Zoom in', exact: true })).toBeDisabled();
   await toolbar.getByRole('combobox', { name: 'View mode', exact: true }).selectOption('source');
   expect(await viewer.locator('.source').textContent()).toBe(source);
 });
@@ -310,12 +310,13 @@ test('Markdown Plan invalid drafts remain editable but cannot be saved until fix
   await editor.fill(wrap('## Other'));
   let downloads = 0;
   page.on('download', () => downloads++);
-  await fileToolbar(page).getByRole('button', { name: 'Save As', exact: true }).click();
+  await fileToolbar(page).getByRole('button', { name: 'Commit', exact: true }).click();
   await expect(session.getByRole('alert')).toContainText('goal heading, paragraphs');
   expect(downloads).toBe(0);
   const fixed = wrap('1. Task\n\n   > Recipient: Use local sources.');
   await editor.fill(fixed);
   const pending = page.waitForEvent('download');
+  await fileToolbar(page).getByRole('button', { name: 'Commit', exact: true }).click();
   await fileToolbar(page).getByRole('button', { name: 'Save As', exact: true }).click();
   const download = await pending;
   expect(download.suggestedFilename()).toBe('task.plan');

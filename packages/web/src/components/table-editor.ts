@@ -44,12 +44,15 @@ export class TableEditor extends LocalizedLitElement {
   private index = 0;
   private savedIndex = 0;
   private baseline: File | null = null;
+  private committed: File | null = null;
   private revision = 0;
   private pending: { row: number; column: number; kind: CellKind; text: string } | null = null;
   private removeProtection: (() => void) | null = null;
   readonly draftSync = new EditingDraftController(this,
     () => ({ file: this.file, key: this.pending ?? this.history[this.index], dirty: this.dirty, busy: this.busy,
-      error: this.error, initialized: this.started }),
+      error: this.error, initialized: this.started,
+      editing: this.editing ? { active: true, mode: this.format === 'hex' || this.format === 'binary' ? 'bytes' : 'cells' }
+        : { active: false, mode: null } }),
     async () => {
       const file = this.history[this.index] ?? this.file;
       if (!file) throw new Error('No table file is available.');
@@ -63,9 +66,8 @@ export class TableEditor extends LocalizedLitElement {
       } finally { candidate.close(); }
     }, { prepare: file => this.prepareHostEdit(file), save: () => this.save(true) });
   private exit = new EditingExitController(this, {
-    dirty: () => this.dirty,
+    dirty: () => this.uncommitted,
     busy: () => this.busy,
-    save: () => this.save(),
     discard: () => this.discard(true),
     leave: () => this.leave(),
   });
@@ -94,7 +96,7 @@ export class TableEditor extends LocalizedLitElement {
     this.document?.close();
     this.document = null;
     this.history = this.file ? [this.file] : [];
-    this.baseline = this.file;
+    this.committed = this.baseline = this.file;
     this.index = this.savedIndex = 0;
     this.editing = this.started = this.busy = this.dirty = false;
     this.error = this.notice = this.table = '';
@@ -104,10 +106,11 @@ export class TableEditor extends LocalizedLitElement {
   }
 
   private shortcut = (event: KeyboardEvent) => {
-    if (!this.editing || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 's') return;
+    if ((!this.editing && !this.started) || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 's') return;
     event.preventDefault();
     event.stopPropagation();
-    void this.save();
+    if (this.editing) void this.leave();
+    else void this.save(true);
   };
 
   private async load(file: File | null | undefined) {
@@ -249,13 +252,16 @@ export class TableEditor extends LocalizedLitElement {
     this.dirty = this.index !== this.savedIndex;
   }
 
+  private get uncommitted() { return this.pending !== null || (this.history[this.index] ?? this.file) !== this.committed; }
+
   private discard = async (confirmed = false) => {
-    if (this.busy || !this.baseline || (!confirmed && (!this.dirty || !confirmDiscardChanges()))) return false;
-    if (!await this.load(this.baseline)) return false;
-    this.history = [this.baseline];
+    if (this.busy || !this.committed || (!confirmed && (!this.uncommitted || !confirmDiscardChanges()))) return false;
+    if (!await this.load(this.committed)) return false;
+    this.history = [this.committed];
     this.pending = null;
-    this.index = this.savedIndex = 0;
-    this.dirty = false;
+    this.index = 0;
+    this.savedIndex = this.committed === this.baseline ? 0 : -1;
+    this.dirty = this.savedIndex !== 0;
     this.notice = '';
     return true;
   };
@@ -266,6 +272,7 @@ export class TableEditor extends LocalizedLitElement {
     const file = this.history[this.index] ?? this.file;
     if (!file) return false;
     this.dispatchEvent(new CustomEvent('source-preview', { detail: { file }, bubbles: true, composed: true }));
+    this.committed = file;
     this.editing = false;
     return true;
   };
@@ -364,10 +371,13 @@ export class TableEditor extends LocalizedLitElement {
         edit: this.editing && this.started ? html`
           ${toolbarButton(t('editing-undo', 'Undo'), () => this.moveHistory(-1), { disabled: this.busy || this.index === 0 })}
           ${toolbarButton(t('editing-redo', 'Redo'), () => this.moveHistory(1), { disabled: this.busy || this.index === this.history.length - 1 })}
-          ${toolbarButton(t('editing-discard', 'Discard changes'), () => this.discard(), { disabled: this.busy || !this.dirty })}
+          ${toolbarButton(t('editing-discard', 'Discard changes'), () => this.discard(), { disabled: this.busy || !this.uncommitted })}
         ` : nothing,
-        actions: !this.editing ? toolbarButton(t('toolbar-edit', 'Edit'), this.edit, { disabled: this.busy }) : html`
-          ${this.started ? toolbarButton(t('editing-save-as', 'Save As'), () => this.save(), { disabled: this.busy || !this.dirty, preserveFocus: true }) : nothing}
+        actions: !this.editing ? html`
+          ${toolbarButton(t('toolbar-edit', 'Edit'), this.edit, { disabled: this.busy })}
+          ${this.started ? toolbarButton(t('editing-save-as', 'Save As'), () => this.save(true), { disabled: this.busy }) : nothing}
+        ` : html`
+          ${this.started ? toolbarButton(t('editing-commit', 'Commit'), () => this.leave(), { disabled: this.busy, preserveFocus: true }) : nothing}
           ${toolbarButton(t('editing-exit', 'Exit'), this.exit.request, { disabled: this.busy, preserveFocus: true })}
         `,
         info: this.started ? html`<span>${this.dirty ? t('editing-unsaved', 'Unsaved changes') : t('editing-unchanged', 'No unsaved changes')}</span>` : nothing,
@@ -393,7 +403,7 @@ export class TableEditor extends LocalizedLitElement {
           @change=${this.selectTable}>
           ${this.document.tables.map(name => html`<option .value=${name}>${name}</option>`)}
         </select></div>` : nothing}
-        ${this.grid ? html`<div class="grid ${this.document?.bytesPerRow ? 'bytes' : ''}"><table>
+        ${this.grid && this.document ? html`<div class="grid ${this.document.bytesPerRow ? 'bytes' : ''}"><table>
           <thead><tr><th scope="col">#</th>${this.grid.columns.map(column => html`<th scope="col">${column}</th>`)}</tr></thead>
           <tbody>${this.grid.rows.map((row, rowIndex) => html`<tr>
             <th scope="row">${this.grid?.rowLabels?.[rowIndex] ?? rowIndex + (this.grid?.rowStart ?? 1)}</th>

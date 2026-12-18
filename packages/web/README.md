@@ -124,21 +124,27 @@ the default timeout. Do not use fixed sleeps or skip rendered-content checks.
 
 See [the development plan](docs/editing.md) for scope, validation and later phases.
 Eligible viewers expose one **Edit** button in read mode. Editing mode replaces
-it with grouped Undo/Redo and Discard changes on the left, and **Save As** and
+it with grouped Undo/Redo and Discard changes on the left, and **Commit** and
 **Exit** actions on the right. There is no Preview button in edit mode.
-**Exit** with unsaved edits offers **Save As**, **Discard changes**, or **Cancel**.
-Saving validates and downloads a copy, then returns to the updated read view;
-discard restores the last downloaded baseline (or original), then returns to read
+**Commit** validates and updates the in-memory file, then returns to read mode
+without downloading or requesting host persistence. **Exit** with uncommitted
+edits offers **Commit**, **Discard changes**, or **Cancel**.
+Discard restores the last committed version (or original), then returns to read
 mode. Cancel retains the draft/history in edit mode. Validation/export failures
 remain visible in the dialog without losing the draft. Clean Exit returns directly
-to read mode. Saving without exiting stays in edit mode.
+to read mode. Re-entering without further edits does not prompt again on Exit.
 JSON/notebook editing variants use an **Editing mode** dropdown instead of
 multiple mode buttons. Preview/Text (or JSON) read variants use a **View mode**
 dropdown. HTML preview is inline and sandboxed; source-only display controls
 are hidden while previewing.
-Read mode renders an in-memory copy. Save As downloads the draft; the original
+Read mode exposes **Edit** and **Save As** for an initialized draft.
+**Save As** downloads the updated copy (or requests host persistence in embeds);
+the original
 file is unchanged. App navigation and file replacement ask before discarding
-unsaved edits, and browser unload uses the native unsaved-changes prompt.
+unsaved edits, including committed but not yet persisted changes, and browser
+unload uses the native unsaved-changes prompt. Ctrl/Cmd+S commits in edit mode
+and invokes Save As in read mode. Explicit embed `save-file` remains available
+in either mode and does not implicitly commit or exit.
 
 Editing uses original UTF-8 source, never a prettified, repaired or truncated
 preview. Inputs and drafts are limited to 5 MiB. Uniform line endings and UTF-8
@@ -280,7 +286,7 @@ features and invalid source report errors without downloading partial results.
 `.ipynb` offers **Edit notebook cells** alongside **Edit source** in the same
 editing session. Select any existing cell by number, including beyond the
 500-cell preview limit, and edit code/Markdown/raw source. Both modes share one
-draft, Undo/Redo, Save As, Discard and navigation protection. Ctrl/Cmd+S saves from
+draft, Undo/Redo, Commit, Discard and navigation protection. Ctrl/Cmd+S commits from
 the cell textbox; Ctrl/Cmd+Z and Shift+Z use the shared source history.
 
 Only the selected JSON source token is replaced. Metadata, attachments, cell IDs,
@@ -303,7 +309,7 @@ Undo/Redo, confirmed Discard, Exit and Save As. Start is inclusive
 and end is exclusive, measured in frames (one sample per channel); the UI displays
 sample rate and channel count. Ranges refer to the current draft. **Apply trim**
 changes the draft; editing range parameters alone is not an unsaved document edit.
-Ctrl/Cmd+S downloads only applied edits.
+Ctrl/Cmd+S commits only applied edits; Save As in read mode downloads them.
 
 Little-endian RIFF/WAVE PCM 8/16/24/32-bit and IEEE 32-bit float are supported,
 with 1–8 channels and sample rates up to 192 kHz. Selected interleaved sample
@@ -315,7 +321,8 @@ output type is `audio/wav`, and the original File is unchanged.
 Inputs and exports are limited to 5 MiB. Invalid containers, compressed/extensible
 WAV, duplicate format/data chunks, partial frames and invalid ranges report errors
 without creating history or partial downloads. Empty audio has no applicable trim.
-Undo retains 20 states; Save As establishes a new discard baseline. Other audio
+Undo retains 20 states; Commit establishes the discard checkpoint, and Save As
+establishes the saved baseline. Other audio
 formats and video remain read-only pending verified writers.
 
 ## NAODOC documents
@@ -454,7 +461,7 @@ allowlist: omitted viewers are read-only. `ready.capabilities.editing.viewers`
 lists valid viewer IDs/features; `editing-capabilities` reports the current
 file's supported and enabled features, correlated by `fileRequestId`.
 
-Save As, save shortcuts, dirty Exit saves, and native PDF Commit send
+Read-mode Save As, read-mode save shortcuts, and native PDF Commit send
 `save-request` with the edited structured-cloned `File`, a unique `requestId`,
 the original open request's `fileRequestId`, and `viewer`. Hosts must persist
 the file and reply with `save-result` carrying both IDs and `ok: true`, or
@@ -463,6 +470,9 @@ occurs in embeds. Failure or a 60-second timeout retains dirty state and undo
 history. PDF edits are exported from a temporary document and applied to the
 displayed document only after host success; PDF extraction also uses host saving.
 Original input Files are never modified.
+Non-PDF Commit and edit-mode Ctrl/Cmd+S update only the in-memory file and return
+to read mode; they never request persistence or clear dirty/navigation protection.
+Exit offers Commit / Discard / Cancel for changes since the last commit.
 Archive entries and clipboard subfiles are read-only in embeds; open a child
 directly to edit/save it rather than implicitly replacing its containing file.
 
@@ -509,6 +519,11 @@ editable viewers; it never silently changes `update-file` semantics. `save-file`
 requests an explicit user-authorized save, including clean imports, through the
 existing acknowledged host-persistence flow. `get-draft-state` / `draft-state`
 report readiness, permission/availability, busy/saving and supported diagnostics.
+Negotiate the optional `collaboration.editingState: true` capability for explicit
+`editing.active` and feature-name `editing.mode` in both state messages, including
+mode-only changes at the same revision. Use it only for panel visibility, retaining
+prompts across exits and checking both file/session tokens. Without this capability,
+mode-aware visibility is unavailable; busy/error/dirty state is not an exit signal.
 Hosts own Save/Discard/Cancel close confirmation and recovery storage. See the
 [collaboration contract](./public/embed.html#collaboration) for format-specific
 undo behavior, duplicate-request rules, limits and truthful rendering status.

@@ -1,4 +1,4 @@
-import { enterEditing, expectPanelBoundary, expectPanelSpacing, fileToolbar, leaveEditing } from './editing-helpers';
+import { commitEditing, saveReadModeWithKeyboard, enterEditing, expectPanelBoundary, expectPanelSpacing, fileToolbar, leaveEditing } from './editing-helpers';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -68,10 +68,12 @@ async function changeCell(session: Locator, name: string, text: string) {
 
 async function download(page: Page, session: Locator) {
   await enterEditing(session);
+  await commitEditing(session);
   const result = page.waitForEvent('download');
   await session.getByRole('button', { name: 'Save As', exact: true }).click();
   const file = await result;
   expect(file.suggestedFilename()).toBe(await session.evaluate(element => (element as HTMLElement & { file: File }).file.name));
+  await enterEditing(session);
   return readFile((await file.path())!);
 }
 
@@ -124,14 +126,16 @@ test('cell history, save baseline, discard and keyboard download are shared acro
   await expect(session.getByRole('button', { name: 'Undo', exact: true })).toBeEnabled();
   await session.getByRole('button', { name: 'Undo', exact: true }).click();
   await expect(session.getByRole('textbox', { name: 'B2', exact: true })).toHaveValue('old');
-  await expect(session.getByRole('button', { name: 'Save As', exact: true })).toBeDisabled();
+  await expect(session.getByRole('button', { name: 'Discard changes', exact: true })).toBeDisabled();
   await session.getByRole('button', { name: 'Redo', exact: true }).click();
   await expect(session.getByRole('textbox', { name: 'B2', exact: true })).toHaveValue('new');
   const result = page.waitForEvent('download');
   await session.getByRole('textbox', { name: 'B2', exact: true }).press('ControlOrMeta+s');
+  await saveReadModeWithKeyboard(session);
   expect((await readFile((await (await result).path())!)).toString()).toContain('alpha,new');
+  await enterEditing(session);
   await changeCell(session, 'B2', 'later');
-  await expect(session.getByRole('button', { name: 'Save As', exact: true })).toBeEnabled();
+  await expect(session.getByRole('button', { name: 'Discard changes', exact: true })).toBeEnabled();
   page.once('dialog', dialog => dialog.dismiss());
   await session.getByRole('button', { name: 'Discard changes', exact: true }).click();
   await expect(session.getByRole('textbox', { name: 'B2', exact: true })).toHaveValue('later');
@@ -228,8 +232,10 @@ test('focused uncommitted cells are protected and keyboard Save As commits them'
   expect(cancelled).toBe(true);
   const result = page.waitForEvent('download');
   await input.press('ControlOrMeta+s');
+  await saveReadModeWithKeyboard(session);
   expect((await readFile((await (await result).path())!)).toString()).toBe('a,b\n"focused\nedit",keep\n');
-  await expect(session.getByRole('button', { name: 'Save As', exact: true })).toBeDisabled();
+  await enterEditing(session);
+  await expect(session.getByRole('button', { name: 'Discard changes', exact: true })).toBeDisabled();
 });
 
 test('a delayed cell load cannot overwrite a replacement file', async ({ page }) => {
@@ -245,7 +251,7 @@ test('a delayed cell load cannot overwrite a replacement file', async ({ page })
     target.remove();
     parent.appendChild(target);
   });
-  await session.evaluate(element => {
+  await page.locator('file-viewer').first().evaluate(element => {
     (element as HTMLElement & { file: File }).file = new File(['a,b\nreplacement,keep\n'], 'replacement.csv');
   });
   await enterEditing(session);
@@ -260,7 +266,7 @@ test('CSV export limits reject growing edits without losing the original state',
   const original = 'a,b\n' + 'x'.repeat(5 * 1024 * 1024 - 6) + ',y';
   const session = await openTable(page, 'limit.csv', original);
   await changeCell(session, 'B2', 'too large');
-  await expect(session.getByRole('alert')).toContainText('limited to 5 MB');
+  await expect(session.getByRole('alert')).toContainText('limited to 5 MB', { timeout: 15000 });
   await expect(session.getByRole('textbox', { name: 'B2', exact: true })).toHaveValue('y');
   await expect(session.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled();
   await changeCell(session, 'B2', 'z');
@@ -314,7 +320,7 @@ test('XLSX rejects invalid numbers and array or merged cells remain read-only', 
   await changeCell(session, 'B2', 'NaN');
   await expect(session.getByRole('alert')).toContainText('finite number');
   await expect(session.getByRole('textbox', { name: 'B2', exact: true })).toHaveValue('2');
-  await expect(session.getByRole('button', { name: 'Save As', exact: true })).toBeDisabled();
+  await expect(session.getByRole('button', { name: 'Discard changes', exact: true })).toBeDisabled();
   await changeCell(session, 'B2', '5');
   expect(XLSX.read(await download(page, session), { type: 'buffer' }).Sheets.Main.B2.v).toBe(5);
 });
@@ -326,7 +332,7 @@ test('XLSX exports edited formula source, booleans and empty cells', async ({ pa
   await changeCell(session, 'C2', '=B2*3');
   await expect(session.getByRole('textbox', { name: 'C2', exact: true })).toHaveValue('B2*3');
   await changeCell(session, 'A2', 'false');
-  await expect(session.getByRole('button', { name: 'Save As', exact: true })).toBeEnabled();
+  await expect(session.getByRole('button', { name: 'Discard changes', exact: true })).toBeEnabled();
   await session.getByRole('combobox', { name: 'B2 type', exact: true }).selectOption('null');
   await expect(session.getByRole('textbox', { name: 'B2', exact: true })).toBeDisabled();
   const updated = XLSX.read(await download(page, session), { type: 'buffer', sheetStubs: true });
@@ -381,7 +387,7 @@ test('SQLite constraints roll back without changing history and composite primar
   await changeCell(session, 'parent1', '99');
   await expect(session.getByRole('alert')).toContainText('FOREIGN KEY constraint failed');
   await expect(session.getByRole('textbox', { name: 'parent1', exact: true })).toHaveValue('1');
-  await expect(session.getByRole('button', { name: 'Save As', exact: true })).toBeDisabled();
+  await expect(session.getByRole('button', { name: 'Discard changes', exact: true })).toBeDisabled();
 });
 
 test('SQLite missing or nullable keys remain read-only, and explicit NULL exports correctly', async ({ page }) => {
@@ -489,13 +495,13 @@ test('invalid bytes leave the draft and history unchanged, and case-only changes
     await expect(session.getByRole('alert')).toContainText('exactly two hexadecimal digits');
     await expect(session.getByRole('textbox', { name: byteName(0), exact: true })).toHaveValue('FF');
     await expect(session.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled();
-    await expect(session.getByRole('button', { name: 'Save As', exact: true })).toBeDisabled();
+    await expect(session.getByRole('button', { name: 'Discard changes', exact: true })).toBeDisabled();
   }
   await changeCell(session, byteName(0), 'ff');
   await expect(session.getByRole('textbox', { name: byteName(0), exact: true })).toHaveValue('FF');
   await expect(session.getByRole('alert')).toHaveCount(0);
   await expect(session.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled();
-  await expect(session.getByRole('button', { name: 'Save As', exact: true })).toBeDisabled();
+  await expect(session.getByRole('button', { name: 'Discard changes', exact: true })).toBeDisabled();
   await changeCell(session, byteName(0), '00');
   expect(await download(page, session)).toEqual(Buffer.from([0]));
 });
@@ -507,12 +513,12 @@ test('invalid byte offsets report errors without moving the grid or creating edi
     await expect(session.getByRole('alert')).toContainText('offset within the file');
     await expect(session.getByRole('textbox', { name: byteName(0), exact: true })).toHaveValue('41');
     await expect(session.getByRole('textbox', { name: 'Byte offset', exact: true })).toHaveValue('0x0');
-    await expect(session.getByRole('button', { name: 'Save As', exact: true })).toBeDisabled();
+    await expect(session.getByRole('button', { name: 'Discard changes', exact: true })).toBeDisabled();
   }
   await jumpToByte(session, '0x10');
   await expect(session.getByRole('textbox', { name: byteName(16), exact: true })).toBeFocused();
   await expect(session.getByRole('alert')).toHaveCount(0);
-  await expect(session.getByRole('button', { name: 'Save As', exact: true })).toBeDisabled();
+  await expect(session.getByRole('button', { name: 'Discard changes', exact: true })).toBeDisabled();
 });
 
 test('byte navigation, discard and reconnect preserve the saved baseline on other pages', async ({ page }) => {
@@ -529,7 +535,7 @@ test('byte navigation, discard and reconnect preserve the saved baseline on othe
   page.once('dialog', dialog => dialog.accept());
   await session.getByRole('button', { name: 'Discard changes', exact: true }).click();
   await expect(session.getByRole('textbox', { name: byteName(4096), exact: true })).toHaveValue('FF');
-  await expect(session.getByRole('button', { name: 'Save As', exact: true })).toBeDisabled();
+  await expect(session.getByRole('button', { name: 'Discard changes', exact: true })).toBeDisabled();
 });
 
 test('keyboard Save As commits a focused byte without losing surrounding bytes', async ({ page }) => {
@@ -538,8 +544,10 @@ test('keyboard Save As commits a focused byte without losing surrounding bytes',
   await input.fill('FF');
   const result = page.waitForEvent('download');
   await input.press('ControlOrMeta+s');
+  await saveReadModeWithKeyboard(session);
   expect(await readFile((await (await result).path())!)).toEqual(Buffer.from([0, 0xff, 2]));
-  await expect(session.getByRole('button', { name: 'Save As', exact: true })).toBeDisabled();
+  await enterEditing(session);
+  await expect(session.getByRole('button', { name: 'Discard changes', exact: true })).toBeDisabled();
 });
 
 test('byte editing accepts exactly 5 MiB and preserves all bytes in the download', async ({ page }) => {
@@ -567,7 +575,7 @@ test('empty byte files expose no writable bytes or misleading navigation', async
   await expect(session.getByRole('button', { name: 'Previous rows', exact: true })).toBeDisabled();
   await expect(session.getByRole('button', { name: 'Next rows', exact: true })).toBeDisabled();
   await expect(session.getByRole('textbox', { name: 'Byte offset', exact: true })).toBeDisabled();
-  await expect(session.getByRole('button', { name: 'Save As', exact: true })).toBeDisabled();
+  await expect(session.getByRole('button', { name: 'Discard changes', exact: true })).toBeDisabled();
 });
 
 test('the legacy non-lazy binary viewer shares byte editing without exporting its truncated preview', async ({ page }) => {

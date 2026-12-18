@@ -1,4 +1,4 @@
-import { enterEditing, leaveEditing, openToolbarMenu } from './editing-helpers';
+import { commitEditing, saveReadModeWithKeyboard, enterEditing, leaveEditing, openToolbarMenu } from './editing-helpers';
 import { test, expect, type Page, type Locator } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 
@@ -66,10 +66,12 @@ async function trim(session: Locator, start: string, end: string) {
 
 async function download(page: Page, session: Locator) {
   await enterEditing(session);
+  await commitEditing(session);
   const result = page.waitForEvent('download');
   await session.getByRole('button', { name: 'Save As', exact: true }).click();
   const file = await result;
   expect(file.suggestedFilename()).toBe('source.wav');
+  await enterEditing(session);
   return readFile((await file.path())!);
 }
 
@@ -94,7 +96,7 @@ test('trim boundaries, subsequent trims and preview use the current draft withou
   const original = fixture(16, 2, 1, 16000);
   const session = await open(page, original.bytes);
   await trim(session, '0', '16000');
-  await expect(session.getByRole('button', { name: 'Save As', exact: true })).toBeDisabled();
+  await expect(session.getByRole('button', { name: 'Discard changes', exact: true })).toBeDisabled();
   await trim(session, '4000', '12000');
   await expect(session.getByRole('spinbutton', { name: 'End frame (exclusive)', exact: true })).toHaveValue('8000');
   await trim(session, '0', '4000');
@@ -111,7 +113,7 @@ test('invalid trim ranges report errors without creating history or changing the
     await trim(session, start, end);
     await expect(session.getByRole('alert')).toContainText('non-empty range');
     await expect(session.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled();
-    await expect(session.getByRole('button', { name: 'Save As', exact: true })).toBeDisabled();
+    await expect(session.getByRole('button', { name: 'Discard changes', exact: true })).toBeDisabled();
   }
   await trim(session, '19', '20');
   expect(parts(await download(page, session)).get('data')).toHaveLength(4);
@@ -127,17 +129,17 @@ test('WAV history, discard, navigation and reconnect retain the last saved basel
   await expect(session.getByRole('spinbutton', { name: 'End frame (exclusive)', exact: true })).toHaveValue('14');
   await session.getByRole('button', { name: 'Undo', exact: true }).click();
   await expect(session.getByRole('spinbutton', { name: 'End frame (exclusive)', exact: true })).toHaveValue('16');
-  await expect(session.getByRole('button', { name: 'Save As', exact: true })).toBeDisabled();
+  await expect(session.getByRole('button', { name: 'Discard changes', exact: true })).toBeDisabled();
   await session.getByRole('button', { name: 'Redo', exact: true }).click();
   await session.evaluate(element => { const parent = element.parentNode!; element.remove(); parent.appendChild(element); });
   await expect(session.getByRole('spinbutton', { name: 'End frame (exclusive)', exact: true })).toHaveValue('14');
   page.once('dialog', dialog => dialog.dismiss());
   await session.getByRole('button', { name: 'Discard changes', exact: true }).click();
-  await expect(session.getByRole('button', { name: 'Save As', exact: true })).toBeEnabled();
+  await expect(session.getByRole('button', { name: 'Discard changes', exact: true })).toBeEnabled();
   page.once('dialog', dialog => dialog.accept());
   await session.getByRole('button', { name: 'Discard changes', exact: true }).click();
   await expect(session.getByRole('spinbutton', { name: 'End frame (exclusive)', exact: true })).toHaveValue('16');
-  await expect(session.getByRole('button', { name: 'Save As', exact: true })).toBeDisabled();
+  await expect(session.getByRole('button', { name: 'Discard changes', exact: true })).toBeDisabled();
 });
 
 test('WAV size limit accepts exactly 5 MiB and refuses oversized files without truncation', async ({ page }) => {
@@ -188,7 +190,7 @@ test('unsupported encodings and malformed WAV containers fail explicitly', async
 test('empty WAV and unchanged trim parameters do not enable misleading exports', async ({ page }) => {
   const session = await open(page, fixture(16, 2, 1, 0).bytes);
   await expect(session.getByRole('button', { name: 'Apply trim', exact: true })).toBeDisabled();
-  await expect(session.getByRole('button', { name: 'Save As', exact: true })).toBeDisabled();
+  await expect(session.getByRole('button', { name: 'Discard changes', exact: true })).toBeDisabled();
 });
 
 test('delayed WAV reads cannot overwrite a replacement draft', async ({ page }) => {
@@ -204,7 +206,7 @@ test('delayed WAV reads cannot overwrite a replacement draft', async ({ page }) 
     element.remove();
     parent.appendChild(element);
   });
-  await session.evaluate((element, bytes) => {
+  await page.locator('file-viewer').first().evaluate((element, bytes) => {
     (element as HTMLElement & { file: File }).file = new File([new Uint8Array(bytes)], 'source.wav');
   }, Array.from(replacement));
   await enterEditing(session);
@@ -221,11 +223,12 @@ test('audio keyboard Save As exports only applied edits and the toolbar fits nar
   const session = await open(page, original.bytes);
   await session.getByRole('spinbutton', { name: 'Start frame', exact: true }).fill('1');
   await openToolbarMenu(session.getByRole('toolbar').first(), 'Actions');
-  await expect(session.getByRole('button', { name: 'Save As', exact: true })).toBeDisabled();
+  await expect(session.getByRole('toolbar').first().getByRole('button', { name: 'Discard changes', exact: true, includeHidden: true })).toBeDisabled();
   await trim(session, '1', '10');
   await session.getByRole('spinbutton', { name: 'Start frame', exact: true }).fill('3');
   const result = page.waitForEvent('download');
   await session.getByRole('spinbutton', { name: 'Start frame', exact: true }).press('ControlOrMeta+s');
+  await saveReadModeWithKeyboard(session);
   expect(parts(await readFile((await (await result).path())!)).get('data')).toEqual(original.samples.subarray(4, 40));
   expect((await session.getByRole('toolbar').first().boundingBox())!.width).toBeLessThanOrEqual(375);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
@@ -250,7 +253,7 @@ test('WAV export size failures leave history unchanged and a smaller trim recove
   await trim(session, '1', String(frames));
   await expect(session.getByRole('alert')).toContainText('limited to 5 MB');
   await expect(session.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled();
-  await expect(session.getByRole('button', { name: 'Save As', exact: true })).toBeDisabled();
+  await expect(session.getByRole('button', { name: 'Discard changes', exact: true })).toBeDisabled();
   await trim(session, '3', String(frames));
   const bytes = await download(page, session);
   expect(bytes.length).toBe(5 * 1024 * 1024);
@@ -272,7 +275,7 @@ test('failed WAV reconnects never download the original as a fallback and can re
     parent.appendChild(element);
   });
   await expect(session.getByRole('alert')).toContainText('Read unavailable');
-  await expect(session.getByRole('button', { name: 'Save As', exact: true })).toBeDisabled();
+  await expect(session.getByRole('button', { name: 'Discard changes', exact: true })).toBeDisabled();
   await session.evaluate(() => document.dispatchEvent(new Event('restore-wav-read')));
   await session.evaluate(element => { const parent = element.parentNode!; element.remove(); parent.appendChild(element); });
   expect(parts(await download(page, session)).get('data')).toEqual(original.samples.subarray(4, 40));
@@ -289,9 +292,9 @@ test('WAV bounded history still discards to the original after older undo states
     await expect(session.getByRole('spinbutton', { name: 'End frame (exclusive)', exact: true })).toHaveValue(String(30 + index));
   }
   await expect(session.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled();
-  await expect(session.getByRole('button', { name: 'Save As', exact: true })).toBeEnabled();
+  await expect(session.getByRole('button', { name: 'Discard changes', exact: true })).toBeEnabled();
   page.once('dialog', dialog => dialog.accept());
   await session.getByRole('button', { name: 'Discard changes', exact: true }).click();
   await expect(session.getByRole('spinbutton', { name: 'End frame (exclusive)', exact: true })).toHaveValue('50');
-  await expect(session.getByRole('button', { name: 'Save As', exact: true })).toBeDisabled();
+  await expect(session.getByRole('button', { name: 'Discard changes', exact: true })).toBeDisabled();
 });

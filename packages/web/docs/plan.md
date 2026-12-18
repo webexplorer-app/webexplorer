@@ -107,7 +107,8 @@ Choose **Edit** to **Arrange steps**. The editor stays diagram-based:
 - Choose whether a group's steps should be done in order or in no required order.
 - Move steps up/down or remove a step and its subtasks.
 - Edit **What to do** and **Notes and extra guidance**, then **Apply changes**.
-- Use **Zoom in** and **Zoom out** above the diagram (25%-400%); **Reset** restores
+- Use **Zoom in** and **Zoom out** in the floating controls at the bottom center
+  of the page in read and edit modes (25%-400%); **Reset** restores
   100% and **Fit diagram** centers the layout. Pan and zoom change only the view,
   preserving the draft and unapplied fields.
 - Select diagram steps by click, Enter, or Space. Escape from the details panel
@@ -116,14 +117,18 @@ Choose **Edit** to **Arrange steps**. The editor stays diagram-based:
 Dropping a step on a leaf inserts before it; dropping on a group adds inside it.
 The side panels and collapsed tabs float above the canvas, including on narrow
 screens. Both panels can remain open; hiding or showing them does not resize the
-diagram or change its zoom. Zoom controls stay clear above the floating panels.
+diagram or change its zoom. Zoom controls float above the canvas and side panels.
 The canvas pans inside a viewport instead of growing the document as steps are
 added. Editing keeps the current pan and zoom. Step order and grouping are
 changed through structural controls, not arbitrary graph connections or saved
 canvas coordinates.
 **Write plan** provides Markdown editing with list continuation; **Read plan**
-shows the exact saved Markdown. Both editing modes share a draft, Undo/Redo,
-Save As, and exit validation. The original file is not overwritten.
+shows the exact committed Markdown. Both editing modes share a draft, Undo/Redo,
+and **Commit** validation. Commit updates the in-memory plan and returns to read
+mode without saving externally. **Save As** in read mode downloads the updated
+file or requests host persistence. Exit offers Commit, Discard changes, or Cancel
+for edits since the last commit. Committed changes stay unsaved until Save As
+succeeds; the original file is not overwritten.
 
 Opening a plan or switching languages does not change its contents. Diagram
 edits format the affected step or group as Markdown, renumbering its lists and

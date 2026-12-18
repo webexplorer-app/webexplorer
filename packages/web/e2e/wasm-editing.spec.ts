@@ -1,4 +1,4 @@
-import { enterEditing, leaveEditing } from './editing-helpers';
+import { commitEditing, saveReadModeWithKeyboard, enterEditing, leaveEditing } from './editing-helpers';
 import { test, expect, type Page, type Locator } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import wabt from 'wabt';
@@ -39,10 +39,12 @@ async function replace(page: Page, session: Locator, text: string) {
 
 async function download(page: Page, session: Locator) {
   await enterEditing(session);
+  await commitEditing(session);
   const result = page.waitForEvent('download');
   await session.getByRole('button', { name: 'Save As', exact: true }).click();
   const file = await result;
   expect(file.suggestedFilename()).toBe('source.wasm');
+  await enterEditing(session, 'source');
   return readFile((await file.path())!);
 }
 
@@ -68,12 +70,12 @@ for (const invalid of ['(module (func', '(module (func (result i32) f32.const 1)
     await replace(page, session, invalid);
     let downloads = 0;
     page.on('download', () => downloads++);
-    await session.getByRole('button', { name: 'Save As', exact: true }).click();
+    await session.getByRole('button', { name: 'Commit', exact: true }).click();
     await expect(session.getByRole('alert')).toBeVisible();
     await expect(session.getByRole('textbox')).toContainText(invalid);
     await session.getByRole('button', { name: 'Exit', exact: true }).click();
     const warning = session.getByRole('dialog', { name: 'Unsaved changes', exact: true });
-    await warning.getByRole('button', { name: 'Save As', exact: true }).click();
+    await warning.getByRole('button', { name: 'Commit', exact: true }).click();
     await expect(warning.getByRole('alert')).toBeVisible();
     await warning.getByRole('button', { name: 'Cancel', exact: true }).click();
     await expect(session.getByRole('alert')).toBeVisible();
@@ -94,7 +96,7 @@ test('WAT undo/redo, discard, preview switches and reconnect retain source histo
   await expect(session.getByRole('textbox')).toContainText('i32.const 100');
   await session.getByRole('button', { name: 'Undo', exact: true }).click();
   await expect(session.getByRole('textbox')).toContainText('i32.const 99');
-  await expect(session.getByRole('button', { name: 'Save As', exact: true })).toBeDisabled();
+  await expect(session.getByRole('button', { name: 'Discard changes', exact: true })).toBeDisabled();
   await session.getByRole('button', { name: 'Redo', exact: true }).click();
   await session.evaluate(element => { const parent = element.parentNode!; element.remove(); parent.appendChild(element); });
   await expect(session.getByRole('textbox')).toContainText('i32.const 100');
@@ -123,6 +125,7 @@ test('WAT keyboard Save As compiles without executing a trapping start function'
   await replace(page, session, '(module (func $start unreachable) (start $start) (func (export "answer") (result i32) i32.const 7))');
   const result = page.waitForEvent('download');
   await session.getByRole('textbox').press('ControlOrMeta+s');
+  await saveReadModeWithKeyboard(session);
   const bytes = await readFile((await (await result).path())!);
   expect(WebAssembly.validate(bytes)).toBe(true);
   expect(await source(bytes)).toContain('(start');
@@ -140,7 +143,7 @@ test('corrupt and oversized binaries report errors without creating editable or 
 test('oversized WAT drafts are refused before compilation and a valid draft recovers', async ({ page }) => {
   const session = await open(page, await binary());
   await replace(page, session, '(module)\n;;' + 'x'.repeat(5 * 1024 * 1024));
-  await session.getByRole('button', { name: 'Save As', exact: true }).click();
+  await session.getByRole('button', { name: 'Commit', exact: true }).click();
   await expect(session.getByRole('alert')).toContainText('limited to 5 MB');
   await replace(page, session, draft);
   expect(await source(await download(page, session))).toContain('i32.const 99');
@@ -159,7 +162,7 @@ test('delayed binary reads cannot replace a newer WAT session', async ({ page })
     target.file = delayed;
   });
   await enterEditing(session, 'source');
-  await session.evaluate((element, bytes) => {
+  await page.locator('file-viewer').first().evaluate((element, bytes) => {
     (element as HTMLElement & { file: File }).file = new File([new Uint8Array(bytes)], 'source.wasm', { type: 'application/wasm' });
   }, Array.from(replacement));
   await enterEditing(session, 'source');
@@ -177,13 +180,15 @@ test('compilation cannot download or reset a synchronously replaced session', as
   page.on('download', () => downloads++);
   const replacement = await binary('(module)');
   await session.evaluate((element, bytes) => {
-    const button = Array.from(element.shadowRoot!.querySelectorAll('button')).find(button => button.textContent?.includes('Save As'))!;
+    const button = Array.from(element.shadowRoot!.querySelectorAll('button')).find(button => button.textContent?.includes('Commit'))!;
     button.click();
-    (element as HTMLElement & { file: File }).file = new File([new Uint8Array(bytes)], 'source.wasm', { type: 'application/wasm' });
+    const file = new File([new Uint8Array(bytes)], 'source.wasm', { type: 'application/wasm' });
+    (element as HTMLElement & { file: File }).file = file;
+    ((element.getRootNode() as ShadowRoot).host as HTMLElement & { file: File }).file = file;
   }, Array.from(replacement));
   await enterEditing(session, 'source');
   await expect(session.getByRole('textbox')).toContainText('(module');
-  await expect(session.getByRole('button', { name: 'Save As', exact: true })).toBeDisabled();
+  await expect(session.getByRole('button', { name: 'Discard changes', exact: true })).toBeDisabled();
   expect(downloads).toBe(0);
   await replace(page, session, draft);
   expect(await source(await download(page, session))).toContain('i32.const 99');

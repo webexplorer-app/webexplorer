@@ -62,6 +62,9 @@ export class SourceEditor extends LocalizedLitElement {
   readonly draftSync = new EditingDraftController(this,
     () => ({ file: this.file, key: this.started ? this.draft : this.file, dirty: this.dirty, busy: this.loading,
       error: this.errorMessage, initialized: this.started,
+      editing: this.editing
+        ? { active: true, mode: this.structuredMode === 'plan' ? 'plan-visual' : this.structuredMode ?? 'source' }
+        : { active: false, mode: null },
       render: this.draftDiagnostics() }),
     async () => {
       if (!this.file) throw new Error('No source file is available.');
@@ -70,9 +73,8 @@ export class SourceEditor extends LocalizedLitElement {
       return this.draftFile();
     }, { prepare: file => this.prepareHostEdit(file), save: () => this.save(true) });
   private exit = new EditingExitController(this, {
-    dirty: () => this.dirty,
+    dirty: () => this.uncommitted,
     busy: () => this.loading,
-    save: () => this.save(),
     discard: () => this.discard(true),
     leave: () => this.leave(),
   });
@@ -140,7 +142,7 @@ export class SourceEditor extends LocalizedLitElement {
             this.dirty = this.draft !== this.baseline;
             this.draftSync.refresh();
             this.error = this.notice = '';
-            if (this.structuredMode) this.requestUpdate();
+            this.requestUpdate();
           }
           this.canUndo = undoDepth(update.state) > 0;
           this.canRedo = redoDepth(update.state) > 0;
@@ -150,7 +152,7 @@ export class SourceEditor extends LocalizedLitElement {
             if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
               event.preventDefault();
               event.stopPropagation();
-              this.save();
+              void this.leave();
               return true;
             }
             return false;
@@ -184,7 +186,7 @@ export class SourceEditor extends LocalizedLitElement {
   private async edit(mode: 'notebook' | 'json' | 'plan' | null = null) {
     if (this.loading || !this.canEditMode(mode)) return;
     this.modeRevision++;
-    this.structuredMode = null;
+    this.structuredMode = mode;
     this.editing = true;
     if (this.started) {
       await this.updateComplete;
@@ -242,14 +244,17 @@ export class SourceEditor extends LocalizedLitElement {
   }
 
   private structuredShortcut = (event: KeyboardEvent) => {
-    if (!this.editing || !this.structuredMode || !this.canEditMode(this.structuredMode) || !(event.ctrlKey || event.metaKey)) return;
+    if (!this.started || !this.canEditMode(this.structuredMode) || !(event.ctrlKey || event.metaKey)) return;
     const key = event.key.toLowerCase();
     if (!['s', 'z', 'y'].includes(key)) return;
+    if (key !== 's' && (!this.editing || !this.structuredMode)) return;
     event.preventDefault();
     event.stopPropagation();
     if (this.loading) return;
-    if (key === 's') void this.save();
-    else if (this.editor) {
+    if (key === 's') {
+      if (this.editing) void this.leave();
+      else void this.save(true);
+    } else if (this.editor) {
       if (key === 'y' || event.shiftKey) redo(this.editor);
       else undo(this.editor);
     }
@@ -346,6 +351,8 @@ export class SourceEditor extends LocalizedLitElement {
     this.dispatchEvent(new CustomEvent<File>('source-preview', { detail: file, bubbles: true, composed: true }));
   }
 
+  private get uncommitted() { return this.started && this.draft !== this.publishedDraft; }
+
   private async leave() {
     if (this.loading) return false;
     if (!this.started) {
@@ -422,10 +429,11 @@ export class SourceEditor extends LocalizedLitElement {
   }
 
   private discard(confirmed = false) {
-    if (this.loading || (!confirmed && (!this.dirty || !confirmDiscardChanges()))) return false;
-    this.draft = this.baseline;
+    if (this.loading || (!confirmed && (!this.uncommitted || !confirmDiscardChanges()))) return false;
+    this.draft = this.publishedDraft ?? this.baseline;
     this.editor?.setState(this.editorState());
-    this.dirty = this.canUndo = this.canRedo = false;
+    this.dirty = this.draft !== this.baseline;
+    this.canUndo = this.canRedo = false;
     this.error = this.notice = '';
     if (!this.editing) {
       if (this.format === 'wasm') void this.publishWasm(false);
@@ -451,12 +459,15 @@ export class SourceEditor extends LocalizedLitElement {
           ${this.started ? html`
             ${toolbarButton(t('editing-undo', 'Undo'), () => { if (this.editor) undo(this.editor); }, { disabled: this.loading || !this.editing || !this.canUndo })}
             ${toolbarButton(t('editing-redo', 'Redo'), () => { if (this.editor) redo(this.editor); }, { disabled: this.loading || !this.editing || !this.canRedo })}
-            ${toolbarButton(t('editing-discard', 'Discard changes'), () => this.discard(), { disabled: this.loading || !this.dirty })}
+            ${toolbarButton(t('editing-discard', 'Discard changes'), () => this.discard(), { disabled: this.loading || !this.uncommitted })}
           ` : nothing}
         ` : nothing,
-        actions: !this.editing ? ([null, 'json', 'notebook', 'plan'] as const).some(mode => this.canEditMode(mode))
-          ? toolbarButton(t('toolbar-edit', 'Edit'), () => this.enterEditing(), { disabled: this.loading }) : nothing : html`
-          ${this.started ? toolbarButton(t('editing-save-as', 'Save As'), () => this.save(), { disabled: this.loading || !this.dirty }) : nothing}
+        actions: !this.editing ? html`
+          ${([null, 'json', 'notebook', 'plan'] as const).some(mode => this.canEditMode(mode))
+            ? toolbarButton(t('toolbar-edit', 'Edit'), () => this.enterEditing(), { disabled: this.loading }) : nothing}
+          ${this.started ? toolbarButton(t('editing-save-as', 'Save As'), () => this.save(true), { disabled: this.loading }) : nothing}
+        ` : html`
+          ${this.started ? toolbarButton(t('editing-commit', 'Commit'), () => this.leave(), { disabled: this.loading }) : nothing}
           ${toolbarButton(t('editing-exit', 'Exit'), this.exit.request, { disabled: this.loading })}
         `,
         info: this.started ? html`${this.dirty ? t('editing-unsaved', 'Unsaved changes') : t('editing-unchanged', 'No unsaved changes')}` : nothing,

@@ -216,7 +216,8 @@
     },
     collaboration: {
       apply: 'apply-edit', save: 'save-file', state: 'get-draft-state',
-      notifications: 'draft-state', requiresHostEdits: true, sessionChecked: true
+      notifications: 'draft-state', requiresHostEdits: true, sessionChecked: true,
+      editingState: true
     }
   }
 }</code></pre>
@@ -372,8 +373,14 @@ iframe.contentWindow.postMessage({
   revision: 4,
   file: editedFile // Structured-cloned File, not JSON or a transfer-list item.
 }</code></pre>
-      <p>Save As, the save shortcut, or the unsaved Exit dialog sends this request instead
-        of downloading locally. Native PDF Commit also follows this handshake, including
+      <p>For non-PDF editors, <strong>Commit</strong> validates and updates the in-memory
+        file, then returns to read mode without sending a save request. Read-mode
+        <strong>Save As</strong> sends this request instead of downloading locally.
+        Ctrl/Command+S commits in edit mode and invokes Save As in read mode.
+        Exit offers Commit / Discard changes / Cancel for uncommitted edits;
+        discard restores the last committed version, not the last persisted one.
+        Committed changes remain dirty and protected from navigation until persisted.
+        Native PDF Commit retains its existing handshake, including
         pending annotations and form edits. PDF Save As in read mode sends the current copy;
         PDF extraction sends the extracted PDF/text without clearing document edits.
         Names and MIME types can change with conversions (for example JPEG transforms export PNG).
@@ -396,7 +403,8 @@ iframe.contentWindow.postMessage({
           file replacement and editing-policy changes are rejected with <code>editing-busy</code>.</li>
         <li>The viewer waits <strong>60 seconds</strong>. Failure or timeout displays an error and
           retains the draft, dirty state, and undo history. There is no automatic download or retry;
-          the user can retry, receiving a new save ID. The Exit dialog stays open on failure.</li>
+          the user can retry, receiving a new save ID. Non-PDF Save As failures stay in
+          read mode; Commit validation/export failures stay in edit mode.</li>
         <li>Both IDs must match the current pending save. Duplicate, unknown, stale, and late
           acknowledgments are ignored. Wrong origin/source messages are ignored.
           Malformed trusted save acknowledgments produce <code>save-result-rejected</code> with
@@ -640,6 +648,7 @@ async function editWithAI(editFile) {
   fileRequestId: 'file-1', sessionId: 'opaque-token', revision: 5, dirty: true,
   phase: 'ready', // initializing | busy | saving | ready | error
   canApply: true, canSave: true, editorInitialized: true, error: null,
+  editing: { active: true, mode: 'plan-visual' },
   render: { status: 'ready' } // initializing | ready | error | not-reported; optional message
 }</code></pre>
       <p>canApply/canSave indicate permission and operational availability, not guaranteed
@@ -649,6 +658,73 @@ async function editWithAI(editFile) {
         Other renderers report <code>not-reported</code>: the protocol does not falsely
         certify their parsing or pixel-render completion. An error message describes the
         current editor failure; invalid draft syntax can coexist with phase ready.</p>
+      <p>Negotiate the optional <code>ready.capabilities.collaboration.editingState === true</code>
+        capability before using <code>editing</code> for host panel visibility. Both state
+        responses and unsolicited notifications include the initial editing state and every
+        entry, exit, and mode switch, even when the document revision is unchanged.
+        Read mode and completed exits report <code>{ active: false, mode: null }</code>.
+        Opening or canceling an exit confirmation does not exit editing. Initialization,
+        busy operations, saves, and errors do not themselves change <code>active</code>.
+        <code>editorInitialized</code> means a buffer exists, not that edit mode is active.</p>
+      <p>Modes use advertised editing feature names: <code>source</code>,
+        <code>plan-visual</code>, <code>json</code>, <code>notebook</code>,
+        <code>cells</code>, <code>bytes</code>, <code>trim</code>, and PDF's
+        <code>annotation</code>, <code>form</code>, <code>extract</code>, or
+        <code>stamp</code>. Raster editing reports <code>resize</code> or
+        <code>crop</code> while that panel is selected; otherwise it reports
+        <code>{ active: true, mode: null }</code> because rotate/flip are immediate
+        actions, not exclusive modes. A null mode alone never proves an exit.</p>
+      <p>Use this signal solely to show or hide host editing panels. Keep prompt text
+        and draft state when hiding panels so re-entry restores them. Retain exact
+        origin/source checks and correlate <em>both</em> <code>fileRequestId</code> and
+        <code>sessionId</code>; ignore notifications for an old file session, including
+        when an open request ID was reused. Editing state is not a revision token,
+        permission grant, save acknowledgment, or authorization to close.
+        Keep revision-checked AI edits, explicit saves, and close confirmation.
+        If this capability is absent, keep mode-aware visibility explicitly unavailable:
+        do not infer editing or exit from dirty state, phase, errors, focus, DOM,
+        toolbar text, or initialized buffers. Hosts using the deployed viewer must wait
+        until this contract is published there and the runtime advertises the capability.</p>
+      <h4>Optional editing-panel visibility</h4>
+      <p>After the synchronization example, bind an existing host panel without
+        recreating it or clearing its prompt. The panel starts hidden. Run this
+        listener before loading the iframe; the examples above install their
+        correlation listeners first.</p>
+      <pre><code id="editing-state-example-code">const editingPanel = document.querySelector('#assistant-editing-panel');
+let editingStateSupported = false;
+let editingPanelSession = null;
+editingPanel.hidden = true;
+
+function showEditingState(message) {
+  if (!editingStateSupported || !editingPanelSession ||
+      message.fileRequestId !== editingPanelSession.fileRequestId ||
+      message.sessionId !== editingPanelSession.sessionId) return;
+  if (typeof message.editing?.active !== 'boolean') return;
+  editingPanel.hidden = !message.editing.active;
+}
+
+window.addEventListener('message', event => {
+  if (event.source !== iframe.contentWindow || event.origin !== viewerUrl.origin) return;
+  const message = event.data;
+  if (!message || message.protocol !== 'webexplorer' || message.version !== 1) return;
+  if (message.type === 'ready') {
+    editingStateSupported = message.capabilities?.collaboration?.editingState === true;
+    editingPanelSession = null;
+    editingPanel.hidden = true;
+    editingPanel.dataset.editingVisibility = editingStateSupported ? 'available' : 'unavailable';
+  } else if (message.type === 'open-file-result' &amp;&amp; message.ok &amp;&amp;
+             message.fileRequestId === currentFileRequestId) {
+    editingPanelSession = { fileRequestId: message.fileRequestId, sessionId: message.sessionId };
+    editingPanel.hidden = true;
+    if (editingStateSupported) {
+      requestViewer('get-draft-state', { fileRequestId: message.fileRequestId })
+        .then(showEditingState).catch(error => { statusText.textContent = error.message; });
+    }
+  } else if (message.type === 'draft-state' ||
+             (message.type === 'get-draft-state-result' &amp;&amp; message.ok)) {
+    showEditingState(message);
+  }
+});</code></pre>
       <h3>Review-before-save chat example</h3>
       <p>Add this script after the quick-start and synchronization examples. Enable it
         after ready, before allowing edits; the editing configuration is a full replacement.

@@ -196,7 +196,7 @@ export class AppRoot extends StyledLitElement {
           saving: { mode: 'host', timeoutMs: EMBED_SAVE_TIMEOUT_MS },
           synchronization: { notifications: 'file-changed', snapshot: 'get-file', update: 'update-file', revisionChecked: true },
           collaboration: { apply: 'apply-edit', save: 'save-file', state: 'get-draft-state',
-            notifications: 'draft-state', requiresHostEdits: true, sessionChecked: true },
+            notifications: 'draft-state', requiresHostEdits: true, sessionChecked: true, editingState: true },
         },
       }));
     } catch (error) {
@@ -419,6 +419,7 @@ export class AppRoot extends StyledLitElement {
     return { fileRequestId: this.fileRequestId, sessionId: this.sessionId, revision: this.fileRevision,
       dirty: state?.dirty ?? false, phase, canApply: available, canSave: available,
       error: state?.error || null, editorInitialized: state?.initialized ?? false,
+      editing: state?.editing ?? { active: false, mode: null },
       render: state?.render ?? { status: 'not-reported' } };
   }
 
@@ -428,7 +429,7 @@ export class AppRoot extends StyledLitElement {
     queueMicrotask(() => {
       this.statusScheduled = false;
       const state = this.draftStatus();
-      const status = JSON.stringify([state.sessionId, state.phase, state.canApply, state.canSave, state.error, state.render]);
+      const status = JSON.stringify([state.sessionId, state.phase, state.canApply, state.canSave, state.error, state.render, state.editing]);
       if (status === this.lastDraftStatus) return;
       this.lastDraftStatus = status;
       this.postEmbedMessage({ type: 'draft-state', ...state });

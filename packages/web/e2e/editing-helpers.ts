@@ -42,14 +42,38 @@ export async function openToolbarMenu(toolbar: Locator, name: 'Tools' | 'Actions
 export async function leaveEditing(session: Locator) {
   const toolbar = session.getByRole('toolbar', { name: 'File viewer', exact: true }).first();
   await openToolbarMenu(toolbar, 'Actions');
+  if (await toolbar.getByRole('button', { name: 'Edit', exact: true }).isVisible()) return;
   await toolbar.getByRole('button', { name: 'Exit', exact: true }).click();
   const dialog = session.getByRole('dialog', { name: 'Unsaved changes', exact: true });
   await expect.poll(async () => await dialog.isVisible()
     || await toolbar.getByRole('button', { name: 'Exit', exact: true }).count() === 0).toBe(true);
   if (await dialog.isVisible()) {
-    await dialog.getByRole('button', { name: 'Save As', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Commit', exact: true }).click();
     await expect(dialog).toBeHidden({ timeout: 15000 });
   }
+}
+
+export async function commitEditing(session: Locator) {
+  const toolbar = session.getByRole('toolbar', { name: 'File viewer', exact: true }).first();
+  await openToolbarMenu(toolbar, 'Actions');
+  await toolbar.getByRole('button', { name: 'Commit', exact: true }).click();
+  await openToolbarMenu(toolbar, 'Actions');
+  await expect(toolbar.getByRole('button', { name: 'Edit', exact: true })).toBeVisible();
+}
+
+export async function saveAs(session: Locator) {
+  const toolbar = session.getByRole('toolbar', { name: 'File viewer', exact: true }).first();
+  await openToolbarMenu(toolbar, 'Actions');
+  if (await toolbar.getByRole('button', { name: 'Commit', exact: true }).isVisible()) await commitEditing(session);
+  await toolbar.getByRole('button', { name: 'Save As', exact: true }).click();
+}
+
+export async function saveReadModeWithKeyboard(session: Locator) {
+  const toolbar = session.getByRole('toolbar', { name: 'File viewer', exact: true }).first();
+  await openToolbarMenu(toolbar, 'Actions');
+  const edit = toolbar.getByRole('button', { name: 'Edit', exact: true });
+  await expect(edit).toBeVisible();
+  await edit.press('ControlOrMeta+s');
 }
 
 export async function enterEditing(session: Locator, mode?: 'source' | 'json' | 'notebook') {

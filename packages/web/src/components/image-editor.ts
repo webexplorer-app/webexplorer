@@ -47,14 +47,16 @@ export class ImageEditor extends LocalizedLitElement {
   private history: ImageOperation[][] = [[]];
   private bases = new WeakMap<ImageOperation[], File>();
   private bitmapFile: File | null = null;
-  private baseline: ImageOperation[] = [];
+  private baseline = this.history[0];
+  private committed = this.history[0];
   private index = 0;
   private savedIndex = 0;
   private revision = 0;
   private removeProtection: (() => void) | null = null;
   readonly draftSync = new EditingDraftController(this,
     () => ({ file: this.file, key: this.history[this.index], dirty: this.dirty, busy: this.busy,
-      error: this.error, initialized: this.started }),
+      error: this.error, initialized: this.started,
+      editing: this.editing ? { active: true, mode: this.panel } : { active: false, mode: null } }),
     async () => {
       if (!this.file) throw new Error('No image file is available.');
       if (!this.history[this.index].length) return this.bases.get(this.history[this.index]) ?? this.file;
@@ -62,9 +64,8 @@ export class ImageEditor extends LocalizedLitElement {
       return exportRaster(this.canvas, this.file);
     }, { prepare: file => this.prepareHostEdit(file), save: () => this.saveFromHost() });
   private exit = new EditingExitController(this, {
-    dirty: () => this.dirty,
+    dirty: () => this.uncommitted,
     busy: () => this.busy,
-    save: () => this.publish(true),
     discard: () => this.discard(true),
     leave: () => this.publish(false),
   });
@@ -96,7 +97,7 @@ export class ImageEditor extends LocalizedLitElement {
     this.history = [[]];
     this.bases = new WeakMap();
     this.bitmapFile = null;
-    this.baseline = [];
+    this.committed = this.baseline = this.history[0];
     this.index = this.savedIndex = 0;
     this.editing = this.started = this.busy = this.dirty = false;
     this.error = this.notice = '';
@@ -230,18 +231,21 @@ export class ImageEditor extends LocalizedLitElement {
     } catch (error) { this.error = error instanceof Error ? error.message : String(error); }
   }
 
+  private get uncommitted() { return this.history[this.index] !== this.committed; }
+
   private discard = async (confirmed = false) => {
-    if (this.busy || !this.bitmap || (!confirmed && (!this.dirty || !confirmDiscardChanges()))) return false;
+    if (this.busy || !this.bitmap || (!confirmed && (!this.uncommitted || !confirmDiscardChanges()))) return false;
     try {
       const previousHistory = this.history;
-      this.history = [this.baseline];
-      if ((this.bases.get(this.baseline) ?? this.file) === this.bitmapFile) {
-        const canvas = renderRaster(this.bitmap, this.baseline);
+      this.history = [this.committed];
+      if ((this.bases.get(this.committed) ?? this.file) === this.bitmapFile) {
+        const canvas = renderRaster(this.bitmap, this.committed);
         if (this.canvas) this.canvas.width = this.canvas.height = 0;
         this.canvas = canvas;
       } else if (!await this.load(0)) { this.history = previousHistory; return false; }
-      this.index = this.savedIndex = 0;
-      this.dirty = false;
+      this.index = 0;
+      this.savedIndex = this.committed === this.baseline ? 0 : -1;
+      this.dirty = this.savedIndex !== 0;
       this.error = this.notice = '';
       this.fields();
       return true;
@@ -295,15 +299,14 @@ export class ImageEditor extends LocalizedLitElement {
       if (download) {
         const notice = await persistEditedFile(result, this.renderRoot, this.saveFile);
         if (revision !== this.revision || this.file !== file || !this.isConnected) return false;
-        this.baseline = this.history[this.index].slice();
-        const base = this.bases.get(this.history[this.index]);
-        if (base) this.bases.set(this.baseline, base);
+        this.baseline = this.history[this.index];
         this.savedIndex = this.index;
         this.dirty = false;
         this.notice = notice;
         this.draftSync.saved(result);
       } else {
         this.dispatchEvent(new CustomEvent('source-preview', { detail: result, bubbles: true, composed: true }));
+        this.committed = this.history[this.index];
         this.editing = false;
         this.panel = null;
         this.panelFocus = null;
@@ -317,10 +320,10 @@ export class ImageEditor extends LocalizedLitElement {
   }
 
   private shortcut = (event: KeyboardEvent) => {
-    if (!this.editing || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 's') return;
+    if ((!this.editing && !this.started) || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 's') return;
     event.preventDefault();
     event.stopPropagation();
-    void this.publish(true);
+    void this.publish(!this.editing, !this.editing);
   };
 
   private numberInput(label: string, value: string, update: (value: string) => void, min = 1) {
@@ -347,10 +350,13 @@ export class ImageEditor extends LocalizedLitElement {
         edit: this.editing && this.started ? html`
           ${toolbarButton(t('editing-undo', 'Undo'), () => this.moveHistory(-1), { disabled: this.busy || !this.bitmap || this.index === 0 })}
           ${toolbarButton(t('editing-redo', 'Redo'), () => this.moveHistory(1), { disabled: this.busy || !this.bitmap || this.index === this.history.length - 1 })}
-          ${toolbarButton(t('editing-discard', 'Discard changes'), () => this.discard(), { disabled: this.busy || !this.bitmap || !this.dirty })}
+          ${toolbarButton(t('editing-discard', 'Discard changes'), () => this.discard(), { disabled: this.busy || !this.bitmap || !this.uncommitted })}
         ` : nothing,
-        actions: !this.editing ? toolbarButton(t('toolbar-edit', 'Edit'), this.edit, { disabled: this.busy }) : html`
-          ${this.started ? toolbarButton(t('editing-save-as', 'Save As'), () => this.publish(true), { disabled: this.busy || !this.canvas || !this.dirty }) : nothing}
+        actions: !this.editing ? html`
+          ${toolbarButton(t('toolbar-edit', 'Edit'), this.edit, { disabled: this.busy })}
+          ${this.started ? toolbarButton(t('editing-save-as', 'Save As'), () => this.publish(true, true), { disabled: this.busy || !this.canvas }) : nothing}
+        ` : html`
+          ${this.started ? toolbarButton(t('editing-commit', 'Commit'), () => this.publish(false), { disabled: this.busy || !this.canvas }) : nothing}
           ${toolbarButton(t('editing-exit', 'Exit'), this.exit.request, { disabled: this.busy })}
         `,
         info: this.started ? html`<span>${this.dirty ? t('editing-unsaved', 'Unsaved changes') : t('editing-unchanged', 'No unsaved changes')}</span>` : nothing,

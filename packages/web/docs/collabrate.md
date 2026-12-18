@@ -29,10 +29,32 @@ reported; other renderers use `not-reported`, not a false success signal.
 Identical source imports may stay clean, matching normal editor dirty semantics.
 Binary file histories retain 20 states; PDF host imports have explicit toolbar
 undo/redo boundaries alongside native annotation history.
+Non-PDF editors use Commit to publish their draft in memory and return to read
+mode, without persistence. Save As in read mode uses the host save handshake.
+Committed but unpersisted changes remain dirty and protected. Discard restores
+the last committed version. Explicit host save-file remains available in either
+mode and does not implicitly commit or exit.
 
 The normative schemas, failure behavior, limits and close/recovery sequence are
 in the [public collaboration contract](../public/embed.html#collaboration).
 Integration coverage lives in [the embed tests](../e2e/embed.spec.ts).
+
+### Editing-state extension
+
+The local protocol now advertises `collaboration.editingState: true` and includes
+`editing: { active, mode }` in state replies and unsolicited notifications.
+Mode uses the advertised editing feature name across editor families; a raster
+editor with no exclusive tool has an active state with a null mode. Read mode and
+completed exits are inactive with a null mode. Canceled exits and busy/error
+states retain the actual editing state, and transitions notify even without a
+document revision change.
+
+Assistant may use the negotiated signal only for panel visibility, preserving
+prompt text on hide/re-entry and matching origin, source, file, and session.
+Draft preservation, revision-checked AI edits, explicit saves, and close
+confirmation remain required. Until the updated contract is published upstream
+and the runtime advertises the capability, mode-aware visibility must remain
+explicitly unavailable, without DOM, focus, dirty-state, or phase heuristics.
 
 ## Original customer proposal (historical)
 

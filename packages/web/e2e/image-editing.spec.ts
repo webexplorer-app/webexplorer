@@ -1,4 +1,4 @@
-import { enterEditing, expectFlushToolbar, expectPanelBoundary, leaveEditing, openToolbarMenu } from './editing-helpers';
+import { commitEditing, saveReadModeWithKeyboard, enterEditing, expectFlushToolbar, expectPanelBoundary, leaveEditing, openToolbarMenu } from './editing-helpers';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { crc32 } from 'node:zlib';
@@ -57,9 +57,14 @@ async function decoded(page: Page, bytes: Buffer, pixels = true) {
 
 async function download(page: Page, session: Locator) {
   await enterEditing(session);
+  const panels = session.getByRole('complementary');
+  const panel = await panels.count() ? await panels.first().getAttribute('aria-label') : null;
+  await commitEditing(session);
   const result = page.waitForEvent('download');
   await session.getByRole('button', { name: 'Save As', exact: true }).click();
   const file = await result;
+  await enterEditing(session);
+  if (panel === 'Resize' || panel === 'Crop') await openImageTool(session, panel);
   return { name: file.suggestedFilename(), bytes: await readFile((await file.path())!) };
 }
 
@@ -153,7 +158,7 @@ for (const dark of [false, true]) {
       await expect(session.getByRole('complementary')).toHaveCount(0);
       await expect(focus).toBeFocused();
       await expect(toolbar.getByRole('button', { name: 'Undo', exact: true, includeHidden: true })).toBeDisabled();
-      await expect(toolbar.getByRole('button', { name: 'Save As', exact: true, includeHidden: true })).toBeDisabled();
+      await expect(toolbar.getByRole('button', { name: 'Discard changes', exact: true, includeHidden: true })).toBeDisabled();
     }
     await openImageTool(session, 'Crop');
     const crop = session.getByRole('group', { name: 'Crop', exact: true });
@@ -250,11 +255,11 @@ test('failed image reconnects keep the dirty draft and cannot download the origi
     parent.appendChild(element);
   });
   await expect(session.getByRole('alert')).toContainText('Image decoder unavailable');
-  await expect(session.getByRole('button', { name: 'Save As', exact: true })).toBeDisabled();
+  await expect(session.getByRole('button', { name: 'Discard changes', exact: true })).toBeDisabled();
   await expect(session.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled();
   await session.getByRole('button', { name: 'Exit', exact: true }).click();
   const warning = session.getByRole('dialog', { name: 'Unsaved changes', exact: true });
-  await warning.getByRole('button', { name: 'Save As', exact: true }).click();
+  await warning.getByRole('button', { name: 'Commit', exact: true }).click();
   await expect(warning.getByRole('alert')).toContainText('canvas is unavailable');
   await warning.getByRole('button', { name: 'Cancel', exact: true }).click();
   await session.evaluate(() => document.dispatchEvent(new Event('restore-image-decoder')));
@@ -273,19 +278,19 @@ test('image history, discard, navigation and reconnect retain the last downloade
   expect(await canvasSize(session)).toEqual({ width: 2, height: 3 });
   await session.getByRole('button', { name: 'Undo', exact: true }).click();
   expect(await canvasSize(session)).toEqual({ width: 3, height: 2 });
-  await expect(session.getByRole('button', { name: 'Save As', exact: true })).toBeDisabled();
+  await expect(session.getByRole('button', { name: 'Discard changes', exact: true })).toBeDisabled();
   await session.getByRole('button', { name: 'Redo', exact: true }).click();
   await session.evaluate(element => { const parent = element.parentNode!; element.remove(); parent.appendChild(element); });
   await expect(session.locator('canvas')).toBeVisible();
   expect(await canvasSize(session)).toEqual({ width: 2, height: 3 });
   page.once('dialog', dialog => dialog.dismiss());
   await session.getByRole('button', { name: 'Discard changes', exact: true }).click();
-  await expect(session.getByRole('button', { name: 'Save As', exact: true })).toBeEnabled();
+  await expect(session.getByRole('button', { name: 'Discard changes', exact: true })).toBeEnabled();
   page.once('dialog', dialog => dialog.accept());
   await session.getByRole('button', { name: 'Discard changes', exact: true }).click();
   expect(await canvasSize(session)).toEqual({ width: 3, height: 2 });
   await expect(session.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled();
-  await expect(session.getByRole('button', { name: 'Save As', exact: true })).toBeDisabled();
+  await expect(session.getByRole('button', { name: 'Discard changes', exact: true })).toBeDisabled();
   await leaveEditing(session);
   await expect.poll(() => session.locator('image-viewer img').evaluate(image => (image as HTMLImageElement).naturalWidth)).toBe(3);
 });
@@ -297,7 +302,7 @@ test('invalid resize/crop inputs report errors without changing pixels or creati
   await resize.getByRole('button', { name: 'Apply resize', exact: true }).click();
   await openImageTool(session, 'Crop');
   await session.getByRole('button', { name: 'Apply crop', exact: true }).click();
-  await expect(session.getByRole('button', { name: 'Save As', exact: true })).toBeDisabled();
+  await expect(session.getByRole('button', { name: 'Discard changes', exact: true })).toBeDisabled();
   await openImageTool(session, 'Resize');
   for (const value of ['', '0', '-1', '1.5', '8193']) {
     await resize.getByRole('spinbutton', { name: 'Width', exact: true }).fill(value);
@@ -311,7 +316,7 @@ test('invalid resize/crop inputs report errors without changing pixels or creati
   await crop.getByRole('spinbutton', { name: 'X', exact: true }).fill('2');
   await crop.getByRole('button', { name: 'Apply crop', exact: true }).click();
   await expect(session.getByRole('alert')).toContainText('inside the current image');
-  await expect(session.getByRole('button', { name: 'Save As', exact: true })).toBeDisabled();
+  await expect(session.getByRole('button', { name: 'Discard changes', exact: true })).toBeDisabled();
 });
 
 test('image dimension and pixel limits accept the exact boundaries and reject growth', async ({ page }) => {
@@ -457,9 +462,9 @@ test('oversized PNG exports fail without clearing edits and resizing permits a v
   expect(original.length).toBeLessThan(5 * 1024 * 1024);
   const session = await openImage(page, original, 'noise.jpg');
   await session.getByRole('button', { name: 'Flip horizontally', exact: true }).click();
-  await session.getByRole('button', { name: 'Save As', exact: true }).click();
+  await session.getByRole('button', { name: 'Commit', exact: true }).click();
   await expect(session.getByRole('alert')).toContainText('PNG exports are limited to 5 MB');
-  await expect(session.getByRole('button', { name: 'Save As', exact: true })).toBeEnabled();
+  await expect(session.getByRole('button', { name: 'Discard changes', exact: true })).toBeEnabled();
   expect(await canvasSize(session)).toEqual({ width: 2048, height: 1536 });
   await openImageTool(session, 'Resize');
   const resize = session.getByRole('group', { name: 'Resize', exact: true });
@@ -500,11 +505,11 @@ test('image transform limits and bounded history remain usable through discard',
   await expect(session.getByRole('alert')).toContainText('40 transforms');
   for (let index = 0; index < 19; index++) await session.getByRole('button', { name: 'Undo', exact: true }).click();
   await expect(session.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled();
-  await expect(session.getByRole('button', { name: 'Save As', exact: true })).toBeEnabled();
+  await expect(session.getByRole('button', { name: 'Discard changes', exact: true })).toBeEnabled();
   page.once('dialog', dialog => dialog.accept());
   await session.getByRole('button', { name: 'Discard changes', exact: true }).click();
   expect(await canvasSize(session)).toEqual({ width: 2, height: 3 });
-  await expect(session.getByRole('button', { name: 'Save As', exact: true })).toBeDisabled();
+  await expect(session.getByRole('button', { name: 'Discard changes', exact: true })).toBeDisabled();
 });
 
 test('a delayed image read cannot replace a newer file', async ({ page }) => {
@@ -521,7 +526,7 @@ test('a delayed image read cannot replace a newer file', async ({ page }) => {
     target.remove();
     parent.appendChild(target);
   });
-  await session.evaluate((element, bytes) => {
+  await page.locator('file-viewer').first().evaluate((element, bytes) => {
     (element as HTMLElement & { file: File }).file = new File([new Uint8Array(bytes)], 'replacement.png');
   }, Array.from(replacement));
   await enterEditing(session);
@@ -546,8 +551,8 @@ test('a stale PNG export cannot download or clear a replacement image session', 
   });
   let downloads = 0;
   page.on('download', () => downloads++);
-  await session.getByRole('button', { name: 'Save As', exact: true }).click();
-  await session.evaluate((element, bytes) => {
+  await session.getByRole('button', { name: 'Commit', exact: true }).click();
+  await page.locator('file-viewer').first().evaluate((element, bytes) => {
     (element as HTMLElement & { file: File }).file = new File([new Uint8Array(bytes)], 'replacement.png');
   }, Array.from(replacement));
   await enterEditing(session);
@@ -560,7 +565,7 @@ test('a stale PNG export cannot download or clear a replacement image session', 
   expect(downloads).toBe(0);
   expect(await canvasSize(session)).toEqual({ width: 1, height: 1 });
   await expect(session.getByRole('complementary')).toHaveCount(0);
-  await expect(session.getByRole('button', { name: 'Save As', exact: true })).toBeDisabled();
+  await expect(session.getByRole('button', { name: 'Discard changes', exact: true })).toBeDisabled();
 });
 
 test('image editing supports keyboard Save As and narrow toolbars without overflow', async ({ page }) => {
@@ -571,7 +576,9 @@ test('image editing supports keyboard Save As and narrow toolbars without overfl
   await session.getByRole('button', { name: 'Rotate right', exact: true }).click();
   const result = page.waitForEvent('download');
   await session.getByRole('toolbar').first().getByRole('button', { name: 'Tools', exact: true }).press('ControlOrMeta+s');
+  await saveReadModeWithKeyboard(session);
   expect(await decoded(page, await readFile((await (await result).path())!))).toMatchObject({ width: 3, height: 2 });
+  await enterEditing(session);
   expect((await session.getByRole('toolbar').first().boundingBox())!.width).toBeLessThanOrEqual(375);
   expect((await session.locator('canvas').boundingBox())!.width).toBeLessThanOrEqual(375);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);

@@ -11,8 +11,9 @@ and SVG. Other viewers remain read-only.
 2. Integrate that session around eligible viewers. The read view receives a new
    in-memory File; the original File is never mutated or reconstructed from
    rendered content.
-3. Save As downloads the exact draft under the original filename. A successful
-   download initiation becomes the new discard baseline; browser download
+3. Commit validates and publishes the draft in memory, then returns to read mode.
+   Save As in read mode downloads that updated file. A successful
+   download initiation becomes the new saved baseline; browser download
    completion cannot be guaranteed. No writable file handle or overwrite is used.
 4. Protect app navigation, file replacement and browser unload while dirty.
 5. Verify editing, downloaded bytes, previews, validation, undo/redo, discard,
@@ -22,20 +23,25 @@ and SVG. Other viewers remain read-only.
 
 ### Toolbar modes
 
-Use the PDF toolbar's read/edit separation: read mode exposes a single **Edit**
-entry point, without undo/save/discard controls. Editing mode exposes grouped
+Use the PDF toolbar's read/edit separation: read mode exposes **Edit** and, once
+initialized, **Save As**, without undo/discard controls. Editing mode exposes grouped
 editing tools, history and navigation/view controls together on the left,
-and **Save As** / **Exit** actions on the right. Do not reserve a middle section;
+and **Commit** / **Exit** actions on the right. Do not reserve a middle section;
 PDF retains center navigation because its document controls need it.
 No edit-mode Preview button.
 At widths up to 48rem, contextual Tools and Actions use compact menus.
-Exit with unsaved edits opens a modal offering **Save As**, **Discard changes**,
+Exit with uncommitted edits opens a modal offering **Commit**, **Discard changes**,
 and **Cancel**, matching PDF's pending-change decision while preserving originals.
-Save As validates/downloads a copy and then displays it in read mode; Discard
-restores the last downloaded baseline (or original) and displays that in read mode.
+Commit validates and displays an in-memory copy in read mode without persistence;
+Discard restores the last committed version (or original) and displays that in read mode.
 Cancel preserves editing and history. Errors keep the dialog and draft intact.
-Exit without unsaved edits returns directly to read mode. Toolbar Save As stays
-in edit mode. The original File is never overwritten.
+Exit without uncommitted edits returns directly to read mode, even if the
+committed copy has not yet been persisted. Read-mode Save As persists the current
+copy and stays in read mode. Ctrl/Cmd+S commits in edit mode and saves in read mode.
+Navigation/unload protection tracks unsaved changes independently from the commit
+boundary. Explicit embed save-file can persist drafts in either mode without
+implicitly committing or exiting. Native PDF behavior is unchanged.
+The original File is never overwritten.
 
 Render one toolbar per document. The outermost shared toolbar composes the active
 editor and nested preview contributions into the standard groups. NAODOC's JSON

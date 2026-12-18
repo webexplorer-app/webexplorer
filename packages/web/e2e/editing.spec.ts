@@ -1,4 +1,4 @@
-import { enterEditing, leaveEditing } from './editing-helpers';
+import { commitEditing, saveReadModeWithKeyboard, enterEditing, leaveEditing } from './editing-helpers';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 
@@ -29,11 +29,13 @@ async function replaceSource(page: Page, editor: Locator, source: string) {
 
 async function downloadSource(page: Page, session: Locator) {
   await enterEditing(session);
+  await commitEditing(session);
   const download = page.waitForEvent('download');
   await session.getByRole('button', { name: 'Save As', exact: true }).click();
   const result = await download;
   const path = await result.path();
   expect(path).not.toBeNull();
+  await enterEditing(session, 'source');
   return { name: result.suggestedFilename(), bytes: await readFile(path!) };
 }
 
@@ -73,7 +75,7 @@ for (const name of ['source.ipynb', 'source.clipboard', 'source.gltf']) {
     const session = await openSource(page, name, original);
     const editor = await edit(session);
     await replaceSource(page, editor, '{invalid');
-    await session.getByRole('button', { name: 'Save As', exact: true }).click();
+    await session.getByRole('button', { name: 'Commit', exact: true }).click();
     await expect(session.getByRole('alert')).toBeVisible();
     await expect(editor).toBeVisible();
     expect(await session.evaluate(element => (element as HTMLElement & { file: File }).file.text())).toBe(original);
@@ -103,12 +105,12 @@ for (const [name, original, draft, viewer] of formats) {
     const editor = await edit(session);
     await expect(editor.locator('.cm-line')).toHaveText(original.split('\n'));
     await replaceSource(page, editor, draft);
-    await expect(session.getByRole('button', { name: 'Save As', exact: true })).toBeEnabled();
+    await expect(session.getByRole('button', { name: 'Discard changes', exact: true })).toBeEnabled();
     const downloaded = await downloadSource(page, session);
     expect(downloaded.name).toBe(name);
     expect(downloaded.bytes.toString()).toBe(draft);
     expect(await session.evaluate(element => (element as HTMLElement & { file: File }).file.text())).toBe(original);
-    await expect(session.getByRole('button', { name: 'Save As', exact: true })).toBeDisabled();
+    await expect(session.getByRole('button', { name: 'Discard changes', exact: true })).toBeDisabled();
     await expect(session.getByRole('status')).toContainText('original file is unchanged');
     await leaveEditing(session);
     await expect(session.locator(viewer)).toBeVisible({ timeout: 15000 });
@@ -145,10 +147,10 @@ test('retains undo history across preview and discards to the last downloaded ba
   await edit(session);
   await session.getByRole('button', { name: 'Undo', exact: true }).click();
   await expect(editor).toHaveText('{"value":"original"}');
-  await expect(session.getByRole('button', { name: 'Save As', exact: true })).toBeEnabled();
+  await expect(session.getByRole('button', { name: 'Discard changes', exact: true })).toBeEnabled();
   await session.getByRole('button', { name: 'Redo', exact: true }).click();
   await expect(editor).toHaveText('{"value":"draft"}');
-  await expect(session.getByRole('button', { name: 'Save As', exact: true })).toBeDisabled();
+  await expect(session.getByRole('button', { name: 'Discard changes', exact: true })).toBeDisabled();
   await replaceSource(page, editor, '{"value":"unsaved"}');
   page.once('dialog', dialog => dialog.dismiss());
   await session.getByRole('button', { name: 'Discard changes', exact: true }).click();
@@ -171,11 +173,11 @@ for (const [name, original, invalid, message] of [
     await replaceSource(page, editor, invalid);
     const downloads: string[] = [];
     page.on('download', download => downloads.push(download.suggestedFilename()));
-    await session.getByRole('button', { name: 'Save As', exact: true }).click();
+    await session.getByRole('button', { name: 'Commit', exact: true }).click();
     await expect(session.getByRole('alert')).toContainText(message);
     await session.getByRole('button', { name: 'Exit', exact: true }).click();
     const warning = session.getByRole('dialog', { name: 'Unsaved changes', exact: true });
-    await warning.getByRole('button', { name: 'Save As', exact: true }).click();
+    await warning.getByRole('button', { name: 'Commit', exact: true }).click();
     await expect(warning.getByRole('alert')).toContainText(message);
     await warning.getByRole('button', { name: 'Cancel', exact: true }).click();
     await expect(editor).toBeVisible();
@@ -314,7 +316,7 @@ test('restores the draft and undo history after the editing session reconnects',
   expect((await downloadSource(page, session)).bytes.toString()).toBe('{"value":"draft"}');
 });
 
-test('does not send a PlantUML draft while typing or saving until explicitly exiting edit mode', async ({ page }) => {
+test('does not send a PlantUML draft while typing until explicitly committing to read mode', async ({ page }) => {
   const requests: string[] = [];
   await page.route('https://www.plantuml.com/**', route => {
     requests.push(route.request().url());
@@ -326,9 +328,8 @@ test('does not send a PlantUML draft while typing or saving until explicitly exi
   await expect.poll(() => requests.length).toBe(1);
   const editor = await edit(session);
   await replaceSource(page, editor, '@startuml\nDraft -> Other\n@enduml');
-  await downloadSource(page, session);
   expect(requests).toHaveLength(1);
-  await leaveEditing(session);
+  await commitEditing(session);
   await expect.poll(() => requests.length).toBe(2);
 });
 
@@ -339,6 +340,7 @@ test('supports keyboard Save As and keeps editing controls within a narrow viewp
   await replaceSource(page, editor, '# Updated');
   const pending = page.waitForEvent('download');
   await editor.press('ControlOrMeta+s');
+  await saveReadModeWithKeyboard(session);
   const download = await pending;
   expect(await readFile((await download.path())!, 'utf8')).toBe('# Updated');
   for (const button of await session.getByRole('toolbar').first().getByRole('button').all()) {

@@ -6,7 +6,6 @@ import { toolbarButton } from './viewer-toolbar';
 interface EditingExitOptions {
   dirty: () => boolean;
   busy: () => boolean;
-  save: () => boolean | Promise<boolean>;
   discard: () => boolean | Promise<boolean>;
   leave: () => boolean | Promise<boolean>;
 }
@@ -66,14 +65,14 @@ export class EditingExitController implements ReactiveController {
     this.host.requestUpdate();
   };
 
-  private choose = async (choice: 'save' | 'discard') => {
+  private choose = async (choice: 'commit' | 'discard') => {
     if (this.working || this.options.busy()) return;
-    if (choice === 'save' && !this.options.dirty() && this.error) return;
+    if (choice === 'commit' && !this.options.dirty() && this.error) return;
     const revision = this.revision;
     this.working = true;
     this.host.requestUpdate();
     try {
-      if ((this.options.dirty() || choice === 'discard') && !await this.options[choice]()) return;
+      if (choice === 'discard' && !await this.options.discard()) return;
       if (revision !== this.revision || !this.host.isConnected) return;
       if (await this.options.leave()) this.open = false;
     } finally {
@@ -93,10 +92,10 @@ export class EditingExitController implements ReactiveController {
         event.stopPropagation();
         if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') event.preventDefault();
       }}>
-      <p>${t('editing-exit-warning', 'Save a copy or discard your changes before leaving edit mode.')}</p>
+      <p>${t('editing-exit-warning', 'Commit your changes or discard them before leaving edit mode.')}</p>
       ${error ? html`<p role="alert">${error}</p>` : nothing}
       <div class="ui-dialog-actions">
-        ${toolbarButton(t('editing-save-as', 'Save As'), () => this.choose('save'), { disabled: busy })}
+        ${toolbarButton(t('editing-commit', 'Commit'), () => this.choose('commit'), { disabled: busy })}
         ${toolbarButton(t('editing-discard', 'Discard changes'), () => this.choose('discard'), { disabled: busy })}
         ${toolbarButton(t('editing-exit-cancel', 'Cancel'), this.cancel, { disabled: busy })}
       </div>

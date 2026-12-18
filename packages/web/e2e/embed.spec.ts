@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import initSqlJs from 'sql.js';
 import * as XLSX from 'xlsx';
-import { enterEditing, expectPanelSpacing, openToolbarMenu } from './editing-helpers';
+import { commitEditing, enterEditing, expectPanelSpacing, openToolbarMenu, saveAs } from './editing-helpers';
 import { parseEmbedConfigureRequest, parseEmbedSaveResult, parseEmbedGetFileRequest, parseEmbedUpdateFileRequest,
   parseEmbedApplyRequest, parseEmbedDraftRequest } from '../src/common/embed-protocol';
 
@@ -13,6 +13,7 @@ interface EmbedMessage {
   file?: File; error?: { code: string; message: string }; supported?: string[]; enabled?: string[];
   revision?: number; dirty?: boolean;
   sessionId?: string; phase?: string; canApply?: boolean; canSave?: boolean;
+  editing?: { active: boolean; mode: string | null };
 }
 type EmbedWindow = typeof window & { embedMessages: EmbedMessage[] };
 
@@ -34,6 +35,129 @@ async function applyHostEdit(page: Page, name: string, bytes: Buffer | string, b
   await sendMessage(page, { type: 'apply-edit', requestId, fileRequestId: 'edited-file', sessionId: state.sessionId,
     baseRevision: state.revision, name, data: new Uint8Array(typeof bytes === 'string' ? Buffer.from(bytes) : bytes) });
   return waitMessage(page, 'apply-edit-result', requestId);
+}
+
+test('editing state reports Plan read mode, mode-only transitions, canceled exits and re-entry', async ({ page }) => {
+  await enableCollaboration(page);
+  expect(await waitMessage(page, 'ready')).toMatchObject({ capabilities: { collaboration: { editingState: true } } });
+  await openEmbeddedFile(page, 'draft.plan', Buffer.from('# Plan\n\n1. Original\n'));
+  const initial = await collaborationState(page);
+  expect(initial).toMatchObject({ editing: { active: false, mode: null } });
+  const session = page.frameLocator('iframe').locator('source-editor');
+  await enterEditing(session);
+  const modes = session.getByRole('combobox', { name: 'Editing mode', exact: true });
+  const state = { fileRequestId: initial.fileRequestId, sessionId: initial.sessionId, revision: initial.revision };
+  const expectNotification = async (active: boolean, mode: string | null) => {
+    await expect.poll(() => page.evaluate(() => (window as EmbedWindow).embedMessages
+      .filter(message => message.type === 'draft-state').at(-1)?.editing)).toEqual({ active, mode });
+    expect(await collaborationState(page)).toMatchObject({ ...state, editing: { active, mode } });
+  };
+  await expectNotification(true, 'plan-visual');
+  await modes.selectOption('source');
+  await expectNotification(true, 'source');
+  await modes.selectOption('plan');
+  await expectNotification(true, 'plan-visual');
+  const toolbar = session.getByRole('toolbar').first();
+  await toolbar.getByRole('button', { name: 'Exit', exact: true }).click();
+  await expectNotification(false, null);
+  await enterEditing(session);
+  await expectNotification(true, 'plan-visual');
+  await modes.selectOption('source');
+  await session.getByRole('textbox', { name: 'Source editor', exact: true }).fill('# Plan\n\n1. Changed\n');
+  await toolbar.getByRole('button', { name: 'Exit', exact: true }).click();
+  const dialog = session.getByRole('dialog', { name: 'Unsaved changes', exact: true });
+  await expect(dialog).toBeVisible();
+  const dirty = await collaborationState(page);
+  expect(dirty.editing).toEqual({ active: true, mode: 'source' });
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  expect(await collaborationState(page)).toMatchObject({ revision: dirty.revision, editing: dirty.editing });
+  await toolbar.getByRole('button', { name: 'Exit', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Discard changes', exact: true }).click();
+  await expect.poll(async () => (await collaborationState(page)).editing).toEqual({ active: false, mode: null });
+  await expect.poll(() => page.evaluate(() => (window as EmbedWindow).embedMessages
+    .filter(message => message.type === 'draft-state').at(-1)?.editing)).toEqual({ active: false, mode: null });
+  await enterEditing(session);
+  await expect.poll(async () => (await collaborationState(page)).editing).toEqual({ active: true, mode: 'source' });
+});
+
+for (const mode of ['json', 'notebook'] as const) {
+  test(`editing state uses the advertised ${mode} mode`, async ({ page }) => {
+    await enableCollaboration(page);
+    await openEmbeddedFile(page, mode === 'json' ? 'draft.json' : 'draft.ipynb', Buffer.from(mode === 'json'
+      ? '{"value":1}' : '{"cells":[],"metadata":{},"nbformat":4,"nbformat_minor":5}'));
+    const session = page.frameLocator('iframe').locator('source-editor');
+    const before = await collaborationState(page);
+    await enterEditing(session, mode);
+    await expect.poll(async () => (await collaborationState(page)).editing).toEqual({ active: true, mode });
+    expect(await collaborationState(page)).toMatchObject({ revision: before.revision });
+  });
+}
+
+test('editing state remains active when source initialization fails', async ({ page }) => {
+  await enableCollaboration(page);
+  await openEmbeddedFile(page, 'invalid.md', Buffer.from([0xff]));
+  const session = page.frameLocator('iframe').locator('source-editor');
+  await enterEditing(session);
+  await expect.poll(async () => (await collaborationState(page)).phase).toBe('error');
+  expect(await collaborationState(page)).toMatchObject({ editing: { active: true, mode: 'source' } });
+  await session.getByRole('button', { name: 'Exit', exact: true }).click();
+  await expect.poll(async () => (await collaborationState(page)).editing).toEqual({ active: false, mode: null });
+});
+
+for (const family of ['source', 'table', 'image', 'audio'] as const) {
+  test(`${family} Commit returns to read mode without persistence; Save As alone saves`, async ({ page }) => {
+    await enableCollaboration(page);
+    const name = family === 'source' ? 'draft.md' : family === 'table' ? 'cells.csv'
+      : family === 'image' ? 'test.png' : 'test.wav';
+    const bytes = family === 'source' ? Buffer.from('# Original') : family === 'table' ? Buffer.from('name,value\nfirst,old\n')
+      : await readFile(new URL(`./fixtures/${name}`, import.meta.url));
+    await openEmbeddedFile(page, name, bytes);
+    const session = page.frameLocator('iframe').locator(`${family === 'source' ? 'source' : family}-editor`);
+    await enterEditing(session);
+    const change = async (second = false) => {
+      if (family === 'source') await session.getByRole('textbox', { name: 'Source editor', exact: true })
+        .fill(second ? '# Second edit' : '# Committed');
+      else if (family === 'table') await session.getByRole('textbox', { name: 'B2', exact: true }).fill(second ? 'second' : 'committed');
+      else if (family === 'image') await session.getByRole('button', { name: 'Rotate right', exact: true }).click();
+      else {
+        await session.getByRole('spinbutton', { name: 'Start frame', exact: true }).fill('1');
+        await session.getByRole('button', { name: 'Apply trim', exact: true }).click();
+      }
+    };
+    await change();
+    await expect(session.getByRole('button', { name: 'Save As', exact: true })).toHaveCount(0);
+    await commitEditing(session);
+    const committed = await draftSnapshot(page);
+    expect(await collaborationState(page)).toMatchObject({ dirty: true, editing: { active: false, mode: null } });
+    expect(await page.evaluate(() => (window as EmbedWindow).embedMessages.filter(message => message.type === 'save-request'))).toEqual([]);
+    expect(await session.evaluate(() => document.dispatchEvent(new Event('editing-state-request', { cancelable: true })))).toBe(false);
+    await enterEditing(session);
+    await session.getByRole('button', { name: 'Exit', exact: true }).click();
+    await expect(session.getByRole('dialog')).toBeHidden();
+    await expect(session.getByRole('button', { name: 'Edit', exact: true })).toBeVisible();
+    await enterEditing(session);
+    await change(true);
+    await session.getByRole('button', { name: 'Exit', exact: true }).click();
+    const dialog = session.getByRole('dialog', { name: 'Unsaved changes', exact: true });
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+    expect((await collaborationState(page)).editing?.active).toBe(true);
+    await session.getByRole('button', { name: 'Exit', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Discard changes', exact: true }).click();
+    await expect(session.getByRole('button', { name: 'Edit', exact: true })).toBeVisible();
+    expect((await draftSnapshot(page)).bytes).toEqual(committed.bytes);
+    await saveAs(session);
+    const firstSave = await savedPayload(page);
+    expect(firstSave.bytes).toEqual(committed.bytes);
+    expect(await collaborationState(page)).toMatchObject({ phase: 'saving', dirty: true, editing: { active: false, mode: null } });
+    await acknowledge(page, firstSave, false);
+    await expect(session.getByRole('alert')).toContainText('Host write failed');
+    expect(await collaborationState(page)).toMatchObject({ dirty: true, editing: { active: false, mode: null } });
+    await saveAs(session);
+    await acknowledge(page, await savedPayload(page, 2));
+    await expect.poll(async () => (await collaborationState(page)).dirty).toBe(false);
+    expect((await draftSnapshot(page)).bytes).toEqual(committed.bytes);
+  });
 }
 
 test('Plan host edits are opt-in, revision-checked, dirty, undoable and retain invalid source diagnostics', async ({ page }) => {
@@ -72,7 +196,8 @@ test('host saves clean imports and retains undoable edits after persistence fail
     sessionId: state.sessionId, baseRevision: state.revision });
   const first = await savedPayload(page);
   expect(Buffer.from(first.bytes).toString()).toBe('# Clean import');
-  expect(await collaborationState(page)).toMatchObject({ phase: 'saving', canApply: false, canSave: false });
+  expect(await collaborationState(page)).toMatchObject({ phase: 'saving', canApply: false, canSave: false,
+    editing: { active: true, mode: 'source' } });
   await sendMessage(page, { type: 'save-file', requestId: 'save-concurrent', fileRequestId: 'edited-file',
     sessionId: state.sessionId, baseRevision: state.revision });
   expect(await waitMessage(page, 'save-file-result', 'save-concurrent')).toMatchObject({ ok: false, error: { code: 'editing-busy' } });
@@ -99,6 +224,7 @@ test('host table edits preserve pending cells as an undo point and reject invali
   await openEmbeddedFile(page, 'cells.csv', Buffer.from('name,value\nfirst,old\n'));
   const table = page.frameLocator('iframe').locator('table-editor');
   await enterEditing(table);
+  expect(await collaborationState(page)).toMatchObject({ editing: { active: true, mode: 'cells' } });
   const cell = table.getByRole('textbox', { name: 'B2', exact: true });
   await cell.fill('pending');
   expect(await applyHostEdit(page, 'cells.csv', 'name,value\nfirst,AI\n')).toMatchObject({ ok: true, dirty: true });
@@ -132,8 +258,10 @@ test('host apply rechecks revisions after asynchronous preparation and retains i
     sessionId: before.sessionId, baseRevision: before.revision, name: 'race.md', data: new TextEncoder().encode('# AI') });
   await expect.poll(() => session.evaluate(() => !!(window as typeof window & { releaseApply?: () => void }).releaseApply)).toBe(true);
   await source.fill('# Newer local edit');
+  expect(await collaborationState(page)).toMatchObject({ phase: 'busy', editing: { active: true, mode: 'source' } });
   await session.evaluate(() => (window as typeof window & { releaseApply?: () => void }).releaseApply!());
   expect(await waitMessage(page, 'apply-edit-result', 'slow-apply')).toMatchObject({ ok: false, error: { code: 'revision-conflict' } });
+  expect(await collaborationState(page)).toMatchObject({ editing: { active: true, mode: 'source' } });
   for (const candidate of [Buffer.from([0xff, 0xfe]), Buffer.alloc(5 * 1024 * 1024 + 1, 120)]) {
     expect(await applyHostEdit(page, 'race.md', candidate)).toMatchObject({ ok: false,
       error: { code: candidate.length > 5 * 1024 * 1024 ? 'file-too-large' : 'apply-failed' } });
@@ -155,9 +283,11 @@ test('host edits refresh the Plan visual editor and failed compilation never req
   expect(await collaborationState(page)).toMatchObject({ render: { status: 'ready' } });
   expect(await applyHostEdit(page, 'visual.plan', 'plan broken')).toMatchObject({ ok: true, dirty: true });
   const state = await collaborationState(page);
+  expect(state).toMatchObject({ editing: { active: true, mode: 'plan-visual' } });
   await sendMessage(page, { type: 'save-file', requestId: 'invalid-plan-save', fileRequestId: 'edited-file',
     sessionId: state.sessionId, baseRevision: state.revision });
   expect(await waitMessage(page, 'save-file-result', 'invalid-plan-save')).toMatchObject({ ok: false, error: { code: 'save-failed' } });
+  expect(await collaborationState(page)).toMatchObject({ editing: { active: true, mode: 'plan-visual' } });
   expect(await page.evaluate(() => (window as EmbedWindow).embedMessages.filter(message => message.type === 'save-request'))).toEqual([]);
 });
 
@@ -215,6 +345,11 @@ test('PDF host undo restores pending native annotations and failed persistence r
   await expect(pdf.locator('pdf-pages canvas').first()).toBeVisible({ timeout: 15000 });
   const toolbar = pdf.locator('pdf-toolbar');
   await toolbar.getByRole('button', { name: 'Edit', exact: true }).click();
+  await expect.poll(async () => (await collaborationState(page)).editing).toEqual({ active: true, mode: 'annotation' });
+  for (const [name, mode] of [['Fill Form', 'form'], ['Extract', 'extract'], ['Add Stamp', 'stamp'], ['Annotation', 'annotation']]) {
+    await toolbar.getByRole('button', { name, exact: true }).click();
+    await expect.poll(async () => (await collaborationState(page)).editing).toEqual({ active: true, mode });
+  }
   const panel = pdf.locator('pdf-editor');
   await panel.getByRole('button', { name: 'Pencil', exact: true }).click();
   const canvas = (await pdf.locator('pdf-pages canvas').first().boundingBox())!;
@@ -272,7 +407,17 @@ for (const name of ['test.png', 'test.wav', 'bytes.bin', 'module.wasm', 'test.pd
     let candidate = name === 'bytes.bin' ? Buffer.from([7, 8, 9]) : original;
     if (name.endsWith('.png') || name.endsWith('.wav') || name.endsWith('.wasm')) {
       await enterEditing(session);
-      if (name.endsWith('.png')) await session.getByRole('button', { name: 'Rotate right', exact: true }).click();
+      expect(await collaborationState(page)).toMatchObject({ editing: { active: true,
+        mode: name.endsWith('.png') ? null : name.endsWith('.wav') ? 'trim' : 'source' } });
+      if (name.endsWith('.png')) {
+        await session.getByRole('button', { name: 'Resize', exact: true }).click();
+        expect(await collaborationState(page)).toMatchObject({ editing: { active: true, mode: 'resize' } });
+        await session.getByRole('button', { name: 'Crop', exact: true }).click();
+        expect(await collaborationState(page)).toMatchObject({ editing: { active: true, mode: 'crop' } });
+        await session.getByRole('button', { name: 'Close panel', exact: true }).click();
+        expect(await collaborationState(page)).toMatchObject({ editing: { active: true, mode: null } });
+        await session.getByRole('button', { name: 'Rotate right', exact: true }).click();
+      }
       else if (name.endsWith('.wav')) {
         await session.getByRole('spinbutton', { name: 'Start frame', exact: true }).fill('1');
         await session.getByRole('button', { name: 'Apply trim', exact: true }).click();
@@ -283,6 +428,7 @@ for (const name of ['test.png', 'test.wav', 'bytes.bin', 'module.wasm', 'test.pd
       await session.getByRole('button', { name: 'Undo', exact: true }).click();
     }
     expect(await applyHostEdit(page, name, candidate)).toMatchObject({ ok: true, dirty: true });
+    if (name === 'bytes.bin') expect(await collaborationState(page)).toMatchObject({ editing: { active: true, mode: 'bytes' } });
     if (name.endsWith('.pdf')) {
       const state = await collaborationState(page);
       await session.locator('pdf-toolbar .pdf__toolbar__page').press('ControlOrMeta+z');
@@ -381,7 +527,7 @@ test('snapshots retain invalid text and pending cells without changing the saved
   await expect(cell).toBeFocused();
   await expect(cell).toHaveValue('pending without blur');
   await expect(table.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled();
-  await table.getByRole('button', { name: 'Save As', exact: true }).click();
+  await saveAs(table);
   const saved = await savedPayload(page);
   expect(saved.bytes).toEqual(pending.bytes);
   await acknowledge(page, saved);
@@ -522,7 +668,7 @@ ${Array.from({ length: 30 }, (_, index) => `${index + 1}. Review item ${index}`)
   expect(await toolbar.evaluate(element => element.ownerDocument.defaultView!.scrollY)).toBe(0);
   for (const name of ['Build your plan', 'Step details']) {
     const pane = frame.getByRole('complementary', { name, exact: true });
-    await expectPanelSpacing(pane, toolbar, 48);
+    await expectPanelSpacing(pane, toolbar);
   }
 });
 
@@ -680,7 +826,7 @@ test('source saving waits for a matching host acknowledgment and retains failed 
   await page.keyboard.insertText('# Edited 文');
   await sendMessage(page, { type: 'configure', requestId: 'dirty-policy', editing: { enabled: false } });
   expect(await waitMessage(page, 'configure-result', 'dirty-policy')).toMatchObject({ ok: false, error: { code: 'editing-busy' } });
-  await session.getByRole('button', { name: 'Save As', exact: true }).click();
+  await saveAs(session);
   const save = await savedPayload(page);
   expect(save).toMatchObject({ fileRequestId: 'edited-file', viewer: 'markdown', isFile: true, name: 'draft.md' });
   await sendMessage(page, { type: 'get-file', requestId: 'saving-snapshot', fileRequestId: 'edited-file' });
@@ -699,17 +845,15 @@ test('source saving waits for a matching host acknowledgment and retains failed 
   await expect(session.getByText('Unsaved changes', { exact: true })).toBeVisible();
   await acknowledge(page, save, false);
   await expect(session.getByRole('alert')).toHaveText('Host write failed');
+  await enterEditing(session);
   await expect(editor).toContainText('# Edited 文');
   await expect(session.getByRole('button', { name: 'Undo', exact: true })).toBeEnabled();
-  await session.getByRole('button', { name: 'Exit', exact: true }).click();
-  const dialog = session.getByRole('dialog', { name: 'Unsaved changes', exact: true });
-  await dialog.getByRole('button', { name: 'Save As', exact: true }).click();
+  await saveAs(session);
   const retry = await savedPayload(page, 2);
   expect(retry.requestId).not.toBe(save.requestId);
   await acknowledge(page, save);
-  await expect(dialog).toBeVisible();
+  await expect(session.getByRole('button', { name: 'Save As', exact: true })).toBeDisabled();
   await acknowledge(page, retry);
-  await expect(dialog).toBeHidden();
   await expect(session.getByRole('button', { name: 'Edit', exact: true })).toBeVisible();
   await expect(session.getByText('No unsaved changes', { exact: true })).toBeVisible();
   expect(await session.evaluate(element => (element as HTMLElement & { file: File }).file.text())).toBe('# Original');
@@ -733,7 +877,7 @@ test('source save timeout and spoofed acknowledgments do not clear dirty state',
   await editor.press('End');
   await page.keyboard.insertText(' changed');
   await page.clock.install();
-  await session.getByRole('button', { name: 'Save As', exact: true }).click();
+  await saveAs(session);
   const save = await savedPayload(page);
   const frame = page.frames().find(frame => frame.url().startsWith(viewerOrigin))!;
   await frame.evaluate(({ requestId, fileRequestId, parentOrigin }) => {
@@ -750,7 +894,7 @@ test('source save timeout and spoofed acknowledgments do not clear dirty state',
   await expect(session.getByRole('button', { name: 'Save As', exact: true })).toBeEnabled();
   await acknowledge(page, save);
   await expect(session.getByText('Unsaved changes', { exact: true })).toBeVisible();
-  await expect(editor).toContainText('changed');
+  expect(Buffer.from((await draftSnapshot(page)).bytes).toString()).toContain('changed');
 });
 
 test('structured-only permissions prevent source mode while saving JSON, notebook, and visual Plan edits', async ({ page }) => {
@@ -783,7 +927,7 @@ test('structured-only permissions prevent source mode while saving JSON, noteboo
     await expect(modes.locator('option[value="source"]')).toHaveCount(0);
     await item.edit();
     expect(Buffer.from((await draftSnapshot(page, `structured-${index}`)).bytes).toString()).toContain(item.expected);
-    await session.getByRole('button', { name: 'Save As', exact: true }).click();
+    await saveAs(session);
     const save = await savedPayload(page, index + 1);
     expect(Buffer.from(save.bytes).toString()).toContain(item.expected);
     await acknowledge(page, save);
@@ -819,7 +963,7 @@ test('image permissions expose only allowed transforms and save edited pixels th
   await session.getByRole('button', { name: 'Apply resize', exact: true }).click();
   const snapshot = await draftSnapshot(page);
   expect(snapshot.dirty).toBe(true);
-  await session.getByRole('button', { name: 'Save As', exact: true }).click();
+  await saveAs(session);
   const save = await savedPayload(page);
   expect(save.bytes).toEqual(snapshot.bytes);
   expect(save.type).toBe('image/png');
@@ -829,8 +973,9 @@ test('image permissions expose only allowed transforms and save edited pixels th
   }, save.bytes)).toEqual([3, 4]);
   await acknowledge(page, save, false);
   await expect(session.getByRole('alert')).toHaveText('Host write failed');
+  await enterEditing(session);
   await expect(session.getByRole('button', { name: 'Undo', exact: true })).toBeEnabled();
-  await session.getByRole('button', { name: 'Save As', exact: true }).click();
+  await saveAs(session);
   await acknowledge(page, await savedPayload(page, 2));
   await expect(session.getByText('No unsaved changes', { exact: true })).toBeVisible();
   expect(await session.evaluate(async element => [...new Uint8Array(await (element as HTMLElement & { file: File }).file.arrayBuffer())])).toEqual([...original]);
@@ -842,7 +987,7 @@ test('CSV cells and WAV trim route complete edited files to the host', async ({ 
   const table = page.frameLocator('iframe').locator('table-editor');
   await enterEditing(table);
   await table.getByRole('textbox', { name: 'B2', exact: true }).fill('new');
-  await table.getByRole('button', { name: 'Save As', exact: true }).click();
+  await saveAs(table);
   const csv = await savedPayload(page);
   expect(Buffer.from(csv.bytes).toString()).toBe('name,value\nfirst,new\n');
   await acknowledge(page, csv);
@@ -855,14 +1000,14 @@ test('CSV cells and WAV trim route complete edited files to the host', async ({ 
   await audio.getByRole('spinbutton', { name: 'End frame (exclusive)', exact: true }).fill('8');
   await audio.getByRole('button', { name: 'Apply trim', exact: true }).click();
   const snapshot = await draftSnapshot(page, 'wav-file');
-  await audio.getByRole('button', { name: 'Save As', exact: true }).click();
+  await saveAs(audio);
   const wav = await savedPayload(page, 2);
   expect(wav.bytes).toEqual(snapshot.bytes);
   expect(Buffer.from(wav.bytes).subarray(0, 4).toString()).toBe('RIFF');
   expect(wav.bytes.length).toBeLessThan(original.length);
   await acknowledge(page, wav, false);
   await expect(audio.getByRole('alert')).toHaveText('Host write failed');
-  await audio.getByRole('button', { name: 'Save As', exact: true }).click();
+  await saveAs(audio);
   await acknowledge(page, await savedPayload(page, 3));
   await expect(audio.getByText('No unsaved changes', { exact: true })).toBeVisible();
   expect(await audio.evaluate(async element => [...new Uint8Array(await (element as HTMLElement & { file: File }).file.arrayBuffer())])).toEqual([...original]);
@@ -935,7 +1080,7 @@ test('byte edits and WAT compilation use host acknowledgment without modifying o
   await enterEditing(table);
   await table.getByRole('textbox', { name: 'Byte 0x00000000', exact: true }).fill('AB');
   expect((await draftSnapshot(page)).bytes).toEqual([0xab, ...originalBytes.subarray(1)]);
-  await table.getByRole('button', { name: 'Save As', exact: true }).click();
+  await saveAs(table);
   const bytes = await savedPayload(page);
   expect(bytes.bytes).toEqual([0xab, ...originalBytes.subarray(1)]);
   await acknowledge(page, bytes);
@@ -950,7 +1095,7 @@ test('byte edits and WAT compilation use host acknowledgment without modifying o
   await page.keyboard.insertText('(module (func (export "answer") (result i32) i32.const 7))');
   const wasmSnapshot = await draftSnapshot(page, 'wasm-file');
   expect(WebAssembly.validate(new Uint8Array(wasmSnapshot.bytes))).toBe(true);
-  await session.getByRole('button', { name: 'Save As', exact: true }).click();
+  await saveAs(session);
   const wasm = await savedPayload(page, 2);
   expect(wasm.bytes).toEqual(wasmSnapshot.bytes);
   const binary = new Uint8Array(wasm.bytes);
@@ -958,8 +1103,9 @@ test('byte edits and WAT compilation use host acknowledgment without modifying o
   expect(WebAssembly.Module.exports(new WebAssembly.Module(binary))).toEqual([{ name: 'answer', kind: 'function' }]);
   await acknowledge(page, wasm, false);
   await expect(session.getByRole('alert')).toHaveText('Host write failed');
+  await enterEditing(session);
   await expect(editor).toContainText('i32.const 7');
-  await session.getByRole('button', { name: 'Save As', exact: true }).click();
+  await saveAs(session);
   await acknowledge(page, await savedPayload(page, 3));
   await expect(session.getByText('No unsaved changes', { exact: true })).toBeVisible();
   expect(await session.evaluate(async element => [...new Uint8Array(await (element as HTMLElement & { file: File }).file.arrayBuffer())])).toEqual([...originalWasm]);
@@ -1021,12 +1167,17 @@ test('links to the official specification and runs its file replacement example'
   const example = await page.locator('#quick-start-code').innerText();
   const synchronization = await page.locator('#sync-example-code').innerText();
   const collaboration = await page.locator('#collaboration-example-code').innerText();
+  const editingVisibility = await page.locator('#editing-state-example-code').innerText();
 
   await page.goto(parentOrigin);
-  await page.setContent(example.replace('https://www.webexplorer.app/', `${viewerOrigin}/`)
-    + `<script>${synchronization}</script><script>${collaboration}</script>`);
+  await page.setContent('<section id="assistant-editing-panel" hidden><textarea aria-label="Assistant prompt"></textarea></section>'
+    + example.replace('https://www.webexplorer.app/', `${viewerOrigin}/`)
+    + `<script>${synchronization}</script><script>${collaboration}</script><script>${editingVisibility}</script>`);
   const input = page.getByLabel('Choose a file');
   await expect(input).toBeEnabled();
+  const panel = page.locator('#assistant-editing-panel');
+  await expect(panel).toHaveAttribute('data-editing-visibility', 'available');
+  await expect(panel).toBeHidden();
   const frame = page.frameLocator('iframe');
   await input.setInputFiles({
     name: 'first.json',
@@ -1046,10 +1197,12 @@ test('links to the official specification and runs its file replacement example'
   await expect(frame.locator('tree-viewer')).not.toContainText('first');
   const session = frame.locator('source-editor');
   await enterEditing(session, 'source');
+  await expect(panel).toBeVisible();
+  await panel.getByRole('textbox', { name: 'Assistant prompt' }).fill('Retain this prompt');
   const editor = session.getByRole('textbox', { name: 'Source editor', exact: true });
   await editor.press('ControlOrMeta+a');
   await page.keyboard.insertText('{"replacement":"saved"}');
-  await session.getByRole('button', { name: 'Save As', exact: true }).click();
+  await saveAs(session);
   await expect(page.getByRole('status')).toHaveText('Saved edited file: replacement.json');
   expect(await page.evaluate(() => new Promise<string>((resolve, reject) => {
     const request = indexedDB.open('webexplorer-edits', 1);
@@ -1062,6 +1215,36 @@ test('links to the official specification and runs its file replacement example'
     };
   }))).toBe('{"replacement":"saved"}');
   await expect(session.getByText('No unsaved changes', { exact: true })).toBeVisible();
+  await expect(panel).toBeHidden();
+  const visibilityState = await page.evaluate<EmbedMessage>(
+    "requestViewer('get-draft-state', { fileRequestId: currentFileRequestId })",
+  );
+  await page.evaluate(state => {
+    const viewer = document.querySelector('iframe')!;
+    const message = { protocol: 'webexplorer', version: 1, type: 'draft-state',
+      fileRequestId: state.fileRequestId, sessionId: state.sessionId, editing: { active: true, mode: 'source' } };
+    const emit = (data: unknown, origin: string, source: Window | null) =>
+      window.dispatchEvent(new MessageEvent('message', { data, origin, source }));
+    emit({ ...message, sessionId: 'stale-session' }, 'http://localhost:5173', viewer.contentWindow);
+    emit({ ...message, fileRequestId: 'stale-file' }, 'http://localhost:5173', viewer.contentWindow);
+    emit(message, 'http://untrusted.example', viewer.contentWindow);
+    emit(message, 'http://localhost:5173', window);
+  }, visibilityState);
+  await expect(panel).toBeHidden();
+  await enterEditing(session, 'source');
+  await expect(panel).toBeVisible();
+  await expect(panel.getByRole('textbox', { name: 'Assistant prompt' })).toHaveValue('Retain this prompt');
+  const activeVisibilityState = await page.evaluate<EmbedMessage>(
+    "requestViewer('get-draft-state', { fileRequestId: currentFileRequestId })",
+  );
+  await page.evaluate(state => {
+    const source = document.querySelector('iframe')!.contentWindow;
+    for (const phase of ['busy', 'error']) window.dispatchEvent(new MessageEvent('message', {
+      origin: 'http://localhost:5173', source,
+      data: { protocol: 'webexplorer', version: 1, ...state, type: 'draft-state', phase },
+    }));
+  }, activeVisibilityState);
+  await expect(panel).toBeVisible();
   expect(await page.evaluate(async () => {
     const host = window as typeof window & {
       editWithAI: (edit: (file: File) => Promise<File>) => Promise<{ ok: boolean }>;
@@ -1087,6 +1270,17 @@ test('links to the official specification and runs its file replacement example'
     return { appliedDirty: applied.dirty, savedDirty: saved.dirty, saved: saved.ok };
   })).toEqual({ appliedDirty: true, savedDirty: false, saved: true });
   await expect(page.getByRole('status')).toHaveText('Saved edited file: replacement.json');
+  await page.evaluate(() => {
+    const source = document.querySelector('iframe')!.contentWindow;
+    for (const data of [
+      { type: 'ready', capabilities: { collaboration: {} } },
+      { type: 'draft-state', editing: { active: true, mode: 'source' } },
+    ]) window.dispatchEvent(new MessageEvent('message', {
+      origin: 'http://localhost:5173', source, data: { protocol: 'webexplorer', version: 1, ...data },
+    }));
+  });
+  await expect(panel).toHaveAttribute('data-editing-visibility', 'unavailable');
+  await expect(panel).toBeHidden();
 });
 
 test('opens transferred file data from the configured iframe parent', async ({ page }) => {

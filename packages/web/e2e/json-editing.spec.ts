@@ -1,4 +1,4 @@
-import { enterEditing, leaveEditing } from './editing-helpers';
+import { commitEditing, saveReadModeWithKeyboard, enterEditing, leaveEditing } from './editing-helpers';
 import { test, expect, type Page, type Locator } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 
@@ -26,10 +26,12 @@ async function field(session: Locator, value: string) {
 
 async function download(page: Page, session: Locator) {
   await enterEditing(session);
+  await commitEditing(session);
   const result = page.waitForEvent('download');
   await session.getByRole('button', { name: 'Save As', exact: true }).click();
   const file = await result;
   expect(file.suggestedFilename()).toBe(await session.evaluate(element => (element as HTMLElement & { file: File }).file.name));
+  await enterEditing(session, 'json');
   return (await readFile((await file.path())!)).toString();
 }
 
@@ -85,7 +87,7 @@ test('invalid typed values report errors while leaving source and history unchan
     await field(session, value);
     await expect(session.getByRole('alert')).toContainText('valid JSON number');
     await expect(session.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled();
-    await expect(session.getByRole('button', { name: 'Save As', exact: true })).toBeDisabled();
+    await expect(session.getByRole('button', { name: 'Discard changes', exact: true })).toBeDisabled();
   }
   await session.getByRole('combobox', { name: 'Field type', exact: true }).selectOption('boolean');
   await field(session, 'False');
@@ -98,9 +100,9 @@ test('unapplied parameters and semantically unchanged string tokens do not creat
   const original = String.raw`{"value":"\u0061"}`;
   const session = await open(page, original);
   await field(session, 'a');
-  await expect(session.getByRole('button', { name: 'Save As', exact: true })).toBeDisabled();
+  await expect(session.getByRole('button', { name: 'Discard changes', exact: true })).toBeDisabled();
   await session.getByRole('textbox', { name: 'Field value', exact: true }).fill('unapplied');
-  await expect(session.getByRole('button', { name: 'Save As', exact: true })).toBeDisabled();
+  await expect(session.getByRole('button', { name: 'Discard changes', exact: true })).toBeDisabled();
   await leaveEditing(session);
   expect(await session.locator('tree-viewer').evaluate(element => (element as HTMLElement & { file: File }).file.text())).toBe(original);
 });
@@ -114,19 +116,21 @@ test('JSON fields and source share history, discard, navigation, keyboard Save A
   await enterEditing(session, 'source');
   await expect(session.getByRole('textbox', { name: 'Source editor', exact: true })).toContainText('new');
   await session.getByRole('button', { name: 'Undo', exact: true }).click();
-  await expect(session.getByRole('button', { name: 'Save As', exact: true })).toBeDisabled();
+  await expect(session.getByRole('button', { name: 'Discard changes', exact: true })).toBeDisabled();
   await session.getByRole('button', { name: 'Redo', exact: true }).click();
   await enterEditing(session, 'json');
   const result = page.waitForEvent('download');
   await session.getByRole('textbox', { name: 'Field value', exact: true }).press('ControlOrMeta+s');
+  await saveReadModeWithKeyboard(session);
   expect((await readFile((await (await result).path())!)).toString()).toBe('{"value":"new"}');
+  await enterEditing(session, 'json');
   await field(session, 'later');
   await session.evaluate(element => { const parent = element.parentNode!; element.remove(); parent.appendChild(element); });
   await expect(session.getByRole('textbox', { name: 'Field value', exact: true })).toHaveValue('later');
   page.once('dialog', dialog => dialog.accept());
   await session.getByRole('button', { name: 'Discard changes', exact: true }).click();
   await expect(session.getByRole('textbox', { name: 'Field value', exact: true })).toHaveValue('new');
-  await expect(session.getByRole('button', { name: 'Save As', exact: true })).toBeDisabled();
+  await expect(session.getByRole('button', { name: 'Discard changes', exact: true })).toBeDisabled();
 });
 
 test('NAODOC field edits preserve resources and provenance and use existing format validation', async ({ page }) => {
@@ -155,7 +159,7 @@ test('NAODOC field edits preserve resources and provenance and use existing form
   await field(session, 'false');
   let downloads = 0;
   page.on('download', () => downloads++);
-  await session.getByRole('button', { name: 'Save As', exact: true }).click();
+  await session.getByRole('button', { name: 'Commit', exact: true }).click();
   await expect(session.getByRole('alert')).toBeVisible();
   expect(downloads).toBe(0);
   await session.getByRole('button', { name: 'Undo', exact: true }).click();
@@ -226,7 +230,7 @@ test('field limits accept exact depth/value boundaries and refuse oversized repl
   const session = await open(page, '{"x":"old"}');
   await field(session, 'x'.repeat(5 * 1024 * 1024));
   await expect(session.getByRole('alert')).toContainText('limited to 5 MB');
-  await expect(session.getByRole('button', { name: 'Save As', exact: true })).toBeDisabled();
+  await expect(session.getByRole('button', { name: 'Discard changes', exact: true })).toBeDisabled();
   await field(session, 'new');
   expect(await download(page, session)).toBe('{"x":"new"}');
 });
@@ -260,7 +264,7 @@ test('JSON field controls fit narrow layouts and keyboard undo/redo preserves se
 test('file replacement resets JSON field mode and does not expose it for XML', async ({ page }) => {
   const session = await open(page, '{"a":"old","b":"two"}');
   await pointer(session, '/b');
-  await session.evaluate(element => {
+  await page.locator('file-viewer').first().evaluate(element => {
     (element as HTMLElement & { file: File }).file = new File(['{"replacement":"new"}'], 'new.json');
   });
   await enterEditing(session, 'json');

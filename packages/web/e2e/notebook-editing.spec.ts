@@ -1,4 +1,4 @@
-import { enterEditing, leaveEditing } from './editing-helpers';
+import { commitEditing, saveReadModeWithKeyboard, enterEditing, leaveEditing } from './editing-helpers';
 import { test, expect, type Page, type Locator } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 
@@ -21,10 +21,12 @@ async function select(session: Locator, number: string) {
 
 async function download(page: Page, session: Locator) {
   await enterEditing(session);
+  await commitEditing(session);
   const result = page.waitForEvent('download');
   await session.getByRole('button', { name: 'Save As', exact: true }).click();
   const file = await result;
   expect(file.suggestedFilename()).toBe('source.ipynb');
+  await enterEditing(session, 'notebook');
   return (await readFile((await file.path())!)).toString();
 }
 
@@ -93,14 +95,14 @@ test('source and cell editing share one dirty draft, history, saved baseline and
   const session = await open(page, original);
   const cell = session.getByRole('textbox', { name: 'Cell source', exact: true });
   await cell.fill('changed\n');
-  await expect(session.getByRole('button', { name: 'Save As', exact: true })).toBeEnabled();
+  await expect(session.getByRole('button', { name: 'Discard changes', exact: true })).toBeEnabled();
   page.once('dialog', dialog => dialog.dismiss());
   await page.getByRole('button', { name: 'Back', exact: true }).click();
   await expect(cell).toHaveValue('changed\n');
   await enterEditing(session, 'source');
   await expect(session.getByRole('textbox', { name: 'Source editor', exact: true })).toContainText('changed\\n');
   await session.getByRole('button', { name: 'Undo', exact: true }).click();
-  await expect(session.getByRole('button', { name: 'Save As', exact: true })).toBeDisabled();
+  await expect(session.getByRole('button', { name: 'Discard changes', exact: true })).toBeDisabled();
   await session.getByRole('button', { name: 'Redo', exact: true }).click();
   await enterEditing(session, 'notebook');
   await expect(cell).toHaveValue('changed\n');
@@ -111,7 +113,7 @@ test('source and cell editing share one dirty draft, history, saved baseline and
   page.once('dialog', dialog => dialog.accept());
   await session.getByRole('button', { name: 'Discard changes', exact: true }).click();
   await expect(cell).toHaveValue('changed\n');
-  await expect(session.getByRole('button', { name: 'Save As', exact: true })).toBeDisabled();
+  await expect(session.getByRole('button', { name: 'Discard changes', exact: true })).toBeDisabled();
 });
 
 test('cell keyboard Save As and undo/redo operate on the shared source history', async ({ page }) => {
@@ -124,6 +126,7 @@ test('cell keyboard Save As and undo/redo operate on the shared source history',
   await expect(cell).toHaveValue('changed');
   const result = page.waitForEvent('download');
   await cell.press('ControlOrMeta+s');
+  await saveReadModeWithKeyboard(session);
   expect(JSON.parse((await readFile((await (await result).path())!)).toString()).cells[0].source).toEqual(['changed']);
 });
 
@@ -154,7 +157,7 @@ test('empty notebooks and unknown cell types do not expose misleading edit contr
   await expect(session.getByRole('textbox', { name: 'Cell source', exact: true })).toHaveCount(0);
   session = await open(page, '{"nbformat":4,"cells":[{"cell_type":"extension","source":"keep","unknown":true}]}');
   await expect(session.getByRole('textbox', { name: 'Cell source', exact: true })).toBeDisabled();
-  await expect(session.getByRole('button', { name: 'Save As', exact: true })).toBeDisabled();
+  await expect(session.getByRole('button', { name: 'Discard changes', exact: true })).toBeDisabled();
 });
 
 test('invalid cell indices report errors and leave the current selection unchanged', async ({ page }) => {
@@ -163,7 +166,7 @@ test('invalid cell indices report errors and leave the current selection unchang
     await select(session, number);
     await expect(session.getByRole('alert')).toContainText('existing cell number');
     await expect(session.getByRole('spinbutton', { name: 'Cell number', exact: true })).toHaveValue('1');
-    await expect(session.getByRole('button', { name: 'Save As', exact: true })).toBeDisabled();
+    await expect(session.getByRole('button', { name: 'Discard changes', exact: true })).toBeDisabled();
   }
   await select(session, '2');
   await expect(session.getByRole('alert')).toHaveCount(0);
@@ -176,7 +179,7 @@ test('cell edits refuse oversized drafts without losing the original source', as
   await cell.fill('x'.repeat(5 * 1024 * 1024));
   await expect(session.getByRole('alert')).toContainText('limited to 5 MB');
   await expect(cell).toHaveValue('print("original")\nsecond\n');
-  await expect(session.getByRole('button', { name: 'Save As', exact: true })).toBeDisabled();
+  await expect(session.getByRole('button', { name: 'Discard changes', exact: true })).toBeDisabled();
   await cell.fill('valid');
   expect(JSON.parse(await download(page, session)).cells[0].source).toEqual(['valid']);
 });

@@ -11,17 +11,15 @@ import {
   type PlanEditorModel, type PlanEditorNode,
 } from '../common/plan-editing';
 import type { PlanCanvas } from './plan-canvas';
-import { toolbarButton } from './viewer-toolbar';
+import { planDiagramControls, planDiagramControlsStyles } from './plan-diagram-controls';
 
 const PLAN_NODE_DRAG_TYPE = 'application/x-webexplorer-plan-node';
-const MIN_ZOOM = 0.25;
-const MAX_ZOOM = 4;
 
 @customElement('plan-editor')
 export class PlanEditor extends LocalizedLitElement {
   static styles = css`
+    ${planDiagramControlsStyles}
     :host { display: block; min-width: 0; }
-    .plan-layout { --viewer-panel-offset: 3rem; }
     .ui-viewer-panels > [hidden] { display: none; }
     .pane-rail { background: var(--background-alt, #fafafa); text-align: center; }
     .pane-rail button { --ui-control-padding: 0.5rem 0.25rem; writing-mode: vertical-rl; margin: 0.125rem; }
@@ -41,12 +39,10 @@ export class PlanEditor extends LocalizedLitElement {
     .error, .status { padding: 0.75rem; overflow-wrap: anywhere; }
     .error { color: var(--error, #dc2626); }
     .diagram { position: relative; min-width: 0; }
-    .diagram-frame { height: max(300px, calc(100dvh - var(--viewer-toolbar-top, 0px) - var(--viewer-toolbar-height, 0px) - 3rem)); min-width: 0; }
+    .diagram-frame { height: max(300px, calc(100dvh - var(--viewer-toolbar-top, 0px) - var(--viewer-toolbar-height, 0px))); min-width: 0; }
     .canvas { width: 100%; height: 100%; }
     .canvas:focus-visible { outline: 2px solid var(--accent, #0066cc); outline-offset: -2px; }
-    .diagram-controls { position: relative; z-index: 1; display: flex; align-items: center; gap: 0.5rem; height: 3rem; box-sizing: border-box; padding: 0.25rem 0.75rem; background: var(--background-alt, #fafafa); }
-    .diagram-controls output { min-width: 4ch; text-align: center; font-variant-numeric: tabular-nums; }
-    .drop-hint { position: absolute; z-index: 1; inset-block-start: 3rem; inset-inline: 0; padding: 0.5rem; pointer-events: none; background: var(--surface, #f5f5f5); color: var(--text, #333); }
+    .drop-hint { position: absolute; z-index: 1; inset-block-start: 0; inset-inline: 0; padding: 0.5rem; pointer-events: none; background: var(--surface, #f5f5f5); color: var(--text, #333); }
     .diagram.drag-over { outline: 2px dashed var(--accent, #0066cc); outline-offset: -2px; }
     .diagram g[role="button"] { cursor: pointer; }
     .diagram g[role="button"]:is(:focus, [aria-pressed="true"]) > :is(path, polygon, ellipse) {
@@ -128,10 +124,6 @@ export class PlanEditor extends LocalizedLitElement {
   }
 
   private get selected() { return this.model?.nodes.get(this.selectedId); }
-
-  private zoomDiagram(factor: number) {
-    this.canvas?.zoomBy(factor);
-  }
 
   private insertionTarget(node = this.selected): { parent: PlanEditorNode; index: number } | null {
     if (!node) return null;
@@ -420,21 +412,7 @@ export class PlanEditor extends LocalizedLitElement {
               const canvas = event.currentTarget as HTMLElement;
               if (!(event.relatedTarget instanceof Node) || !canvas.contains(event.relatedTarget)) this.dropHint = null;
             }}>
-            <div class="diagram-controls" role="group" aria-label=${t('plan-diagram', 'Diagram')}>
-              ${toolbarButton(t('zoom-in', 'Zoom in'), () => this.zoomDiagram(1.25), {
-                disabled: !this.diagramReady || this.zoom >= MAX_ZOOM, icon: html`+`,
-              })}
-              ${toolbarButton(t('zoom-out', 'Zoom out'), () => this.zoomDiagram(0.8), {
-                disabled: !this.diagramReady || this.zoom <= MIN_ZOOM, icon: html`-`,
-              })}
-              <output aria-live="polite" aria-atomic="true">${Math.round(this.zoom * 100)}%</output>
-              ${toolbarButton(t('reset', 'Reset'), () => this.canvas?.reset(), {
-                disabled: !this.diagramReady,
-              })}
-              ${toolbarButton(t('plan-fit', 'Fit diagram'), () => this.canvas?.fit(), {
-                disabled: !this.diagramReady,
-              })}
-            </div>
+            ${planDiagramControls(this.zoom, this.diagramReady, () => this.canvas)}
             ${this.dropHint ? html`<div class="drop-hint" role="status">${this.dropHintText}</div>` : nothing}
             ${this.diagramError ? html`<div class="error" role="alert">${this.diagramError}</div>` : nothing}
             ${!this.diagramReady && !this.diagramError ? html`<div role="status">${t('loading', 'Loading...')}</div>` : nothing}

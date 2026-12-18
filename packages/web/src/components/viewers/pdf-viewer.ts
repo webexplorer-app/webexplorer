@@ -256,6 +256,9 @@ export class PdfViewer extends StyledLitElement {
       dirty: this.draftDirty,
       busy: this.loading || this.saving || !this.context?.doc || !!this.context.editor.isCommitting,
       error: this.saveError || this.error, initialized: !!this.context?.doc,
+      editing: this.context?.mode === PdfApplicationMode.Edit
+        ? { active: true, mode: PDF_EDITING_FEATURES[this.context.editor.tool] }
+        : { active: false, mode: null },
       render: { status: this.error ? 'error' : this.context?.doc ? 'ready' : 'initializing', message: this.error || undefined },
     }),
     () => this.exportDraft(), { prepare: file => this.prepareHostEdit(file), save: () => this.saveWithHost('commit') });

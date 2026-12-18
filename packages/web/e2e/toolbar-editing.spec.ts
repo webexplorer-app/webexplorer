@@ -110,7 +110,8 @@ for (const [name, tag, contents] of [
     await expect(toolbar.getByRole('button', { name: 'Preview', exact: true })).toHaveCount(0);
     await expect(toolbar.getByRole('group', { name: 'Actions', exact: true }).getByRole('button', { name: 'Exit', exact: true })).toBeVisible();
     await expect(toolbar.getByRole('group', { name: 'Edit', exact: true }).getByRole('button', { name: 'Undo', exact: true })).toBeDisabled();
-    await expect(toolbar.getByRole('group', { name: 'Actions', exact: true }).getByRole('button', { name: 'Save As', exact: true })).toBeDisabled();
+    await expect(toolbar.getByRole('group', { name: 'Actions', exact: true }).getByRole('button', { name: 'Commit', exact: true })).toBeEnabled();
+    await expect(toolbar.getByRole('button', { name: 'Save As', exact: true })).toHaveCount(0);
     if (tag === 'source-editor') {
       await session.getByRole('textbox', { name: 'Source editor', exact: true }).fill(name.endsWith('.json') ? '{invalid' : '# Edited');
     } else if (tag === 'table-editor') {
@@ -127,7 +128,7 @@ for (const [name, tag, contents] of [
     await toolbar.getByRole('button', { name: 'Exit', exact: true }).click();
     const warning = session.getByRole('dialog', { name: 'Unsaved changes', exact: true });
     await expect(warning).toBeVisible();
-    await expect(warning.getByRole('button', { name: 'Save As', exact: true })).toBeFocused();
+    await expect(warning.getByRole('button', { name: 'Commit', exact: true })).toBeFocused();
     await warning.getByRole('button', { name: 'Cancel', exact: true }).click();
     await expect(warning).toBeHidden();
     await expect(toolbar.getByRole('button', { name: 'Exit', exact: true })).toBeFocused();
@@ -136,7 +137,7 @@ for (const [name, tag, contents] of [
     await expect(toolbar).toBeVisible();
     await expect(toolbar.getByRole('button', { name: 'Undo', exact: true })).toBeEnabled();
     await toolbar.getByRole('button', { name: 'Undo', exact: true }).click();
-    await expect(toolbar.getByRole('button', { name: 'Save As', exact: true })).toBeDisabled();
+    await expect(toolbar.getByRole('button', { name: 'Discard changes', exact: true })).toBeDisabled();
     await toolbar.getByRole('button', { name: 'Redo', exact: true }).click();
     await toolbar.getByRole('button', { name: 'Exit', exact: true }).click();
     await warning.getByRole('button', { name: 'Discard changes', exact: true }).click();
@@ -174,7 +175,7 @@ test('HTML Preview/Text dropdown renders inline and preserves read-only source',
   expect(await viewer.evaluate(element => (element as HTMLElement & { file: File }).file.text())).toBe(original);
 });
 
-test('JSON editing modes use one dropdown and saving on Exit retains the mode, draft and history', async ({ page }) => {
+test('JSON editing modes use one dropdown and Commit on Exit retains the mode, draft and history', async ({ page }) => {
   await page.goto('/');
   await page.waitForLoadState('networkidle');
   await page.locator('file-picker input[type="file"]').setInputFiles({ name: 'source.json', mimeType: '', buffer: Buffer.from('{"value":"original"}') });
@@ -187,8 +188,12 @@ test('JSON editing modes use one dropdown and saving on Exit retains the mode, d
   await expect(modes.locator('option')).toHaveText(['Edit source', 'Edit JSON fields']);
   await session.getByRole('textbox', { name: 'Field value', exact: true }).fill('edited');
   await session.getByRole('button', { name: 'Apply field', exact: true }).click();
-  const downloaded = page.waitForEvent('download');
+  const downloads: string[] = [];
+  page.on('download', file => downloads.push(file.suggestedFilename()));
   await leaveEditing(session);
+  expect(downloads).toEqual([]);
+  const downloaded = page.waitForEvent('download');
+  await toolbar.getByRole('button', { name: 'Save As', exact: true }).click();
   expect(await readFile((await (await downloaded).path())!, 'utf8')).toBe('{"value":"edited"}');
   await expect(modes).toHaveCount(0);
   await enterEditing(session);
@@ -249,7 +254,7 @@ test('NAODOC read, nested JSON, editing, and reconnect share one toolbar with li
   expect(await toolbar.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
 });
 
-test('Exit saves a focused pending CSV cell before returning to read mode', async ({ page }) => {
+test('Exit commits a focused pending CSV cell before read-mode Save As persists it', async ({ page }) => {
   await page.goto('/');
   await page.waitForLoadState('networkidle');
   await page.locator('file-picker input[type="file"]').setInputFiles({
@@ -258,8 +263,9 @@ test('Exit saves a focused pending CSV cell before returning to read mode', asyn
   const session = page.locator('file-viewer > table-editor').first();
   await enterEditing(session);
   await session.getByRole('textbox', { name: 'A2', exact: true }).fill('pending');
-  const downloaded = page.waitForEvent('download');
   await leaveEditing(session);
+  const downloaded = page.waitForEvent('download');
+  await session.getByRole('button', { name: 'Save As', exact: true }).click();
   expect(await readFile((await (await downloaded).path())!, 'utf8')).toBe('name,value\npending,keep\n');
   await expect(session.getByRole('button', { name: 'Edit', exact: true })).toBeVisible();
   expect(await session.locator('excel-viewer, csv-viewer').evaluate(element => (element as HTMLElement & { file: File }).file.text())).toContain('pending');
@@ -280,7 +286,7 @@ test('invalid focused byte edits keep the Exit warning open until Cancel or Disc
   await expect(warning.getByRole('alert')).toBeVisible();
   let downloads = 0;
   page.on('download', () => downloads++);
-  await warning.getByRole('button', { name: 'Save As', exact: true }).click();
+  await warning.getByRole('button', { name: 'Commit', exact: true }).click();
   await expect(warning).toBeVisible();
   await expect(warning.getByRole('alert')).toBeVisible();
   expect(downloads).toBe(0);
